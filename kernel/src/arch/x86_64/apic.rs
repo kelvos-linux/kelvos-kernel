@@ -1,0 +1,126 @@
+use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
+
+use super::{
+    cpu::{MAX_CPUS, cpu_id},
+    port, registers,
+};
+
+pub const TIMER: u8 = 0x40;
+pub const RESCHEDULE: u8 = 0x41;
+pub const FLUSH: u8 = 0x42;
+pub const SPURIOUS: u8 = 0xff;
+pub const PIC_BASE: u8 = 0x20;
+pub const PIC_SPURIOUS: [u8; 2] = [PIC_BASE + 7, PIC_BASE + 15];
+
+const APIC_BASE: u32 = 0x1b;
+const X2APIC_ENABLED: u64 = 1 << 10;
+
+const TASK_PRIORITY: usize = 0x80;
+const END_OF_INTERRUPT: usize = 0xb0;
+const SPURIOUS_VECTOR: usize = 0xf0;
+const COMMAND_LOW: usize = 0x300;
+const COMMAND_HIGH: usize = 0x310;
+const TIMER_VECTOR: usize = 0x320;
+const TIMER_START: usize = 0x380;
+const TIMER_NOW: usize = 0x390;
+const TIMER_DIVIDE: usize = 0x3e0;
+
+const SENDING: u32 = 1 << 12;
+const ASSERT: u32 = 1 << 14;
+const NMI: u32 = 0b100 << 8;
+const ALL_OTHERS: u32 = 0b11 << 18;
+const SOFTWARE_ENABLE: u32 = 1 << 8;
+const PERIODIC: u32 = 1 << 17;
+const MASKED: u32 = 1 << 16;
+const DIVIDE_BY_16: u32 = 0b0011;
+
+static REGISTERS: AtomicPtr<u8> = AtomicPtr::new(core::ptr::null_mut());
+static IDS: [AtomicU32; MAX_CPUS] = [const { AtomicU32::new(0) }; MAX_CPUS];
+static TICK_COUNT: AtomicU32 = AtomicU32::new(0);
+
+fn register(offset: usize) -> *mut u32 {
+    unsafe { REGISTERS.load(Ordering::Relaxed).add(offset).cast() }
+}
+
+fn read(offset: usize) -> u32 {
+    unsafe { register(offset).read_volatile() }
+}
+
+fn write(offset: usize, value: u32) {
+    unsafe { register(offset).write_volatile(value) };
+}
+
+pub fn physical_base() -> u64 {
+    let base = registers::read_msr(APIC_BASE);
+    assert!(base & X2APIC_ENABLED == 0, "x2APIC mode is not supported");
+    base & 0x000f_ffff_ffff_f000
+}
+
+pub fn disable_pic() {
+    unsafe {
+        for (command, base, wiring) in [(0x20, PIC_BASE, 4), (0xa0, PIC_BASE + 8, 2)] {
+            port::write_u8(command, 0x11);
+            port::write_u8(command + 1, base);
+            port::write_u8(command + 1, wiring);
+            port::write_u8(command + 1, 0x01);
+            port::write_u8(command + 1, 0xff);
+        }
+    }
+}
+
+pub fn set_registers(address: *mut u8) {
+    REGISTERS.store(address, Ordering::Relaxed);
+}
+
+pub fn enable() {
+    write(TASK_PRIORITY, 0);
+    write(SPURIOUS_VECTOR, SOFTWARE_ENABLE | u32::from(SPURIOUS));
+}
+
+pub fn calibrate_timer(ticks_per_second: u64, now: fn() -> u64) {
+    const SAMPLE: u64 = 20_000_000;
+    write(TIMER_DIVIDE, DIVIDE_BY_16);
+    write(TIMER_VECTOR, MASKED);
+    write(TIMER_START, u32::MAX);
+    let start = now();
+    while now() - start < SAMPLE {
+        core::hint::spin_loop();
+    }
+    let elapsed = now() - start;
+    let counted = u64::from(u32::MAX - read(TIMER_NOW));
+    let count = counted * 1_000_000_000 / elapsed / ticks_per_second;
+    TICK_COUNT.store(count as u32, Ordering::Relaxed);
+}
+
+pub fn start_timer() {
+    write(TIMER_DIVIDE, DIVIDE_BY_16);
+    write(TIMER_VECTOR, PERIODIC | u32::from(TIMER));
+    write(TIMER_START, TICK_COUNT.load(Ordering::Relaxed));
+}
+
+pub fn set_id(cpu: usize, apic_id: u32) {
+    IDS[cpu].store(apic_id, Ordering::Relaxed);
+}
+
+fn command(target: u32, value: u32) {
+    while read(COMMAND_LOW) & SENDING != 0 {
+        core::hint::spin_loop();
+    }
+    write(COMMAND_HIGH, target << 24);
+    write(COMMAND_LOW, value | ASSERT);
+}
+
+pub fn send(cpu: usize, vector: u8) {
+    debug_assert!(cpu != cpu_id());
+    command(IDS[cpu].load(Ordering::Relaxed), vector.into());
+}
+
+pub fn stop_other_cpus() {
+    if !REGISTERS.load(Ordering::Relaxed).is_null() {
+        command(0, NMI | ALL_OTHERS);
+    }
+}
+
+pub fn end_of_interrupt() {
+    write(END_OF_INTERRUPT, 0);
+}

@@ -1,0 +1,19 @@
+[package]
+name = "kelvos-kernel"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "kelvos-kernel"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+limine = "=0.6.5"
+kelvos-abi = { path = "../abi" }
+kelvos-elf = { path = "../elf" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

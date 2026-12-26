@@ -1,0 +1,103 @@
+use alloc::sync::Arc;
+use core::sync::atomic::{AtomicU64, Ordering};
+
+use kelvos_abi::Error;
+
+pub struct SpawnPermit {
+    budget: AtomicU64,
+}
+
+impl SpawnPermit {
+    pub fn new(budget: u64) -> Result<Arc<Self>, Error> {
+        let budget = AtomicU64::new(budget);
+        Arc::try_new(Self { budget }).map_err(|_| Error::NoMemory)
+    }
+}
+
+pub struct Account {
+    limit: u64,
+    used: AtomicU64,
+    permit: Option<Arc<SpawnPermit>>,
+}
+
+impl Account {
+    pub fn new(limit: u64) -> Result<Arc<Self>, Error> {
+        Self::create(limit, None)
+    }
+
+    pub fn from_permit(permit: &Arc<SpawnPermit>, limit: u64) -> Result<Arc<Self>, Error> {
+        permit
+            .budget
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+                left.checked_sub(limit)
+            })
+            .map_err(|_| Error::Limit)?;
+        Self::create(limit, Some(permit.clone()))
+    }
+
+    // If this fails, dropping the account returns its limit to the permit.
+    fn create(limit: u64, permit: Option<Arc<SpawnPermit>>) -> Result<Arc<Self>, Error> {
+        let used = AtomicU64::new(0);
+        Arc::try_new(Self {
+            limit,
+            used,
+            permit,
+        })
+        .map_err(|_| Error::NoMemory)
+    }
+
+    pub fn take(&self, bytes: u64) -> Result<(), Error> {
+        self.used
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+                used.checked_add(bytes).filter(|&used| used <= self.limit)
+            })
+            .map(|_| ())
+            .map_err(|_| Error::Limit)
+    }
+
+    // For small costs of an operation that must not fail.
+    pub fn force(&self, bytes: u64) {
+        self.used.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    pub fn give_back(&self, bytes: u64) {
+        let before = self.used.fetch_sub(bytes, Ordering::Relaxed);
+        debug_assert!(before >= bytes, "more memory returned than taken");
+    }
+
+    pub fn charge(self: &Arc<Self>, bytes: u64) -> Result<Charge, Error> {
+        self.take(bytes)?;
+        Ok(Charge {
+            account: self.clone(),
+            bytes,
+        })
+    }
+}
+
+impl Drop for Account {
+    fn drop(&mut self) {
+        debug_assert!(self.used.load(Ordering::Relaxed) == 0, "a charge was lost");
+        if let Some(permit) = &self.permit {
+            permit.budget.fetch_add(self.limit, Ordering::Relaxed);
+        }
+    }
+}
+
+pub struct Charge {
+    account: Arc<Account>,
+    bytes: u64,
+}
+
+impl Charge {
+    pub fn grow(&mut self, bytes: u64) -> Result<(), Error> {
+        self.account.take(bytes)?;
+        self.bytes += bytes;
+        Ok(())
+    }
+}
+
+impl Drop for Charge {
+    fn drop(&mut self) {
+        self.account.give_back(self.bytes);
+    }
+}

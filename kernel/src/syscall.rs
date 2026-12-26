@@ -1,0 +1,234 @@
+use kelvos_abi::{Error, VERSION, call, rights, state};
+
+use crate::{
+    arch,
+    handles::Object,
+    ipc::{self, Endpoint},
+    memory::{
+        account::{Account, SpawnPermit},
+        object::MemoryObject,
+    },
+    notification::Notification,
+    process::{self, Process},
+    scheduler,
+    thread::{HIGHEST, Thread},
+    tree,
+};
+
+#[cfg(debug_assertions)]
+const LONGEST_TEXT: u64 = 4096;
+
+pub fn handle(number: u64, arguments: [u64; 6]) -> (i64, u64) {
+    match dispatch(number, arguments) {
+        Ok(value) => (0, value),
+        Err(error) => (error as i64, 0),
+    }
+}
+
+fn dispatch(number: u64, arguments: [u64; 6]) -> Result<u64, Error> {
+    let [a, b, c, ..] = arguments;
+    match number {
+        call::ABI_VERSION => Ok(VERSION),
+        call::HANDLE_CLOSE => process::current().close(a).map(|()| 0),
+        call::HANDLE_DUPLICATE => handle_duplicate(a, b, c),
+        call::HANDLE_REVOKE => {
+            let source = process::current().source(a)?;
+            if !source.object.can_be_revoked() {
+                return Err(Error::WrongType);
+            }
+            tree::revoke(&source.node);
+            Ok(0)
+        }
+        call::HANDLE_INSTALL => handle_install(a, b, c),
+        call::MEMORY_CREATE => memory_create(a, b),
+        call::MEMORY_MAP => memory_map(arguments),
+        call::MEMORY_UNMAP => {
+            let target = process::current().find_process(a, rights::MANAGE)?;
+            target.space.unmap(b, c).map(|()| 0)
+        }
+        call::PROCESS_CREATE => process_create(arguments),
+        call::PROCESS_KILL => {
+            let target = process::current().find_process(a, rights::TERMINATE)?;
+            target.end(state::KILLED, 0);
+            Ok(0)
+        }
+        call::PROCESS_EXIT => {
+            let code = u32::try_from(a).map_err(|_| Error::InvalidArgument)?;
+            process::current().end(state::EXITED, code);
+            Ok(0)
+        }
+        call::PROCESS_STATUS => process_status(a, b),
+        call::THREAD_CREATE => thread_create(arguments),
+        call::THREAD_START => {
+            let thread = process::current().find::<Thread>(a, rights::START)?;
+            process::of_thread(&thread)
+                .start_thread(&thread)
+                .map(|()| 0)
+        }
+        call::THREAD_EXIT => scheduler::exit(),
+        call::THREAD_YIELD => {
+            scheduler::yield_now();
+            Ok(0)
+        }
+        call::OBJECT_WATCH => object_watch(a, b, c),
+        call::ENDPOINT_CREATE => {
+            no_flags(a)?;
+            let process = process::current();
+            let endpoint = Endpoint::new(&process.account)?;
+            process.insert_all_rights(Object::Endpoint(endpoint))
+        }
+        call::IPC_CALL => ipc::call(&process::current(), a, b, c),
+        call::IPC_RECEIVE => ipc::receive(&process::current(), a, b, c),
+        call::IPC_REPLY => ipc::reply(&process::current(), a, b),
+        call::NOTIFICATION_CREATE => {
+            no_flags(a)?;
+            let process = process::current();
+            let notification = Notification::new(&process.account)?;
+            process.insert_all_rights(Object::Notification(notification))
+        }
+        call::NOTIFICATION_SIGNAL => {
+            some_bits(b)?;
+            let process = process::current();
+            process.find::<Notification>(a, rights::SIGNAL)?.signal(b);
+            Ok(0)
+        }
+        call::NOTIFICATION_WAIT => {
+            some_bits(b)?;
+            let process = process::current();
+            process.find::<Notification>(a, rights::WAIT)?.wait(b, c)
+        }
+        call::CLOCK_NOW => Ok(arch::now()),
+        #[cfg(debug_assertions)]
+        call::DEBUG_WRITE => debug_write(a, b),
+        _ => Err(Error::NotSupported),
+    }
+}
+
+fn no_flags(flags: u64) -> Result<(), Error> {
+    if flags == 0 {
+        Ok(())
+    } else {
+        Err(Error::InvalidArgument)
+    }
+}
+
+fn some_bits(bits: u64) -> Result<(), Error> {
+    if bits == 0 {
+        return Err(Error::InvalidArgument);
+    }
+    Ok(())
+}
+
+fn priority(value: u64) -> Result<u8, Error> {
+    if value > HIGHEST.into() {
+        return Err(Error::InvalidArgument);
+    }
+    Ok(value as u8)
+}
+
+fn handle_duplicate(handle: u64, rights: u64, badge: u64) -> Result<u64, Error> {
+    let process = process::current();
+    let source = process.source(handle)?;
+    source.need(rights::DUPLICATE)?;
+    // Only endpoints have badges, and a badge never changes.
+    let badge_fits = matches!(source.object, Object::Endpoint(_)) && source.badge == 0;
+    if badge != 0 && !badge_fits {
+        return Err(Error::InvalidArgument);
+    }
+    let mut copy = source.copy(&process.account, rights)?;
+    copy.badge |= badge;
+    process.insert_entry(copy)
+}
+
+fn handle_install(target: u64, handle: u64, rights: u64) -> Result<u64, Error> {
+    let process = process::current();
+    let target = process.find_process(target, rights::MANAGE)?;
+    let source = process.source(handle)?;
+    source.need(rights::DUPLICATE | rights::TRANSFER)?;
+    if !target.may_hold(&source.object) {
+        return Err(Error::BadState);
+    }
+    target.insert_entry(source.copy(&target.account, rights)?)
+}
+
+fn object_watch(object: u64, notification: u64, bits: u64) -> Result<u64, Error> {
+    some_bits(bits)?;
+    let process = process::current();
+    let source = process.source(object)?;
+    let watchers = match &source.object {
+        Object::Process(target) => &target.watchers,
+        Object::Thread(target) => &target.watchers,
+        _ => return Err(Error::WrongType),
+    };
+    source.need(rights::WATCH)?;
+    let notification = process.find::<Notification>(notification, rights::SIGNAL)?;
+    watchers.add(&process.account, notification, bits)?;
+    Ok(0)
+}
+
+fn memory_create(size: u64, flags: u64) -> Result<u64, Error> {
+    no_flags(flags)?;
+    let process = process::current();
+    let memory = MemoryObject::new(&process.account, size)?;
+    process.insert_all_rights(Object::Memory(memory))
+}
+
+fn memory_map([target, memory, offset, address, size, access]: [u64; 6]) -> Result<u64, Error> {
+    let process = process::current();
+    let target = process.find_process(target, rights::MANAGE)?;
+    if access & !(rights::READ | rights::WRITE | rights::EXECUTE) != 0 {
+        return Err(Error::InvalidArgument);
+    }
+    let memory = process.find::<MemoryObject>(memory, access)?;
+    target.space.map(&memory, offset, address, size, access)?;
+    Ok(0)
+}
+
+fn process_create([permit, limit, max_priority, flags, ..]: [u64; 6]) -> Result<u64, Error> {
+    no_flags(flags)?;
+    let max_priority = priority(max_priority)?;
+    let process = process::current();
+    let permit = process.find::<SpawnPermit>(permit, rights::CREATE)?;
+    if max_priority > process.max_priority {
+        return Err(Error::AccessDenied);
+    }
+    let account = Account::from_permit(&permit, limit)?;
+    let new = Process::new(account, max_priority)?;
+    process.insert_all_rights(Object::Process(new))
+}
+
+fn process_status(target: u64, out: u64) -> Result<u64, Error> {
+    let target = process::current().find_process(target, rights::WATCH)?;
+    let status = target.status();
+    let mut bytes = [0; 8];
+    bytes[..4].copy_from_slice(&status.state.to_le_bytes());
+    bytes[4..].copy_from_slice(&status.code.to_le_bytes());
+    arch::copy_to_user(out, &bytes)?;
+    Ok(0)
+}
+
+fn thread_create([target, entry, stack, argument, level, flags]: [u64; 6]) -> Result<u64, Error> {
+    no_flags(flags)?;
+    let level = priority(level)?;
+    let process = process::current();
+    let target = process.find_process(target, rights::MANAGE)?;
+    if level > target.max_priority {
+        return Err(Error::AccessDenied);
+    }
+    let thread = target.create_thread(entry, stack, argument, level)?;
+    process.insert_all_rights(Object::Thread(thread))
+}
+
+#[cfg(debug_assertions)]
+fn debug_write(address: u64, length: u64) -> Result<u64, Error> {
+    if length > LONGEST_TEXT {
+        return Err(Error::InvalidArgument);
+    }
+    let mut buffer = [0; 128];
+    for offset in (0..length).step_by(buffer.len()) {
+        let size = buffer.len().min((length - offset) as usize);
+        arch::copy_from_user(&mut buffer[..size], address + offset)?;
+        crate::log::write_bytes(&buffer[..size]);
+    }
+    Ok(0)
+}

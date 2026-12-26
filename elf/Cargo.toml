@@ -1,0 +1,11 @@
+[package]
+name = "kelvos-elf"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+kelvos-abi = { path = "../abi" }
