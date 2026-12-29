@@ -120,6 +120,44 @@ pub fn stacks_are_reused() {
     assert!(before.abs_diff(after) <= 2, "threads leak memory");
 }
 
+pub fn unused_stacks_are_freed() {
+    const THREADS: usize = 300;
+    static STOP: AtomicBool = AtomicBool::new(false);
+    let before = frames::free_count() + stacks::unused_frames();
+    let mut addresses = 0;
+    for round in 0..5 {
+        STOP.store(false, Ordering::Relaxed);
+        let threads: Vec<_> = (0..THREADS)
+            .map(|_| {
+                thread::spawn(|| {
+                    while !STOP.load(Ordering::Relaxed) {
+                        scheduler::sleep(MILLISECOND);
+                    }
+                })
+            })
+            .collect();
+        STOP.store(true, Ordering::Relaxed);
+        threads.iter().for_each(join);
+        drop(threads);
+        let end = arch::now() + 5 * SECOND;
+        // The page tables of the stacks stay.
+        while stacks::unused_frames() > stacks::MOST_UNUSED * stacks::SIZE / PAGE_SIZE
+            || frames::free_count() + stacks::unused_frames() + 32 < before
+        {
+            assert!(arch::now() < end, "unused stacks keep their memory");
+            scheduler::sleep(MILLISECOND);
+        }
+        if round == 0 {
+            addresses = stacks::addresses_used();
+        }
+    }
+    let grown = stacks::addresses_used() - addresses;
+    assert!(
+        grown <= 8 * 2 * stacks::SIZE,
+        "stack addresses are not reused"
+    );
+}
+
 pub fn cpu_ids() {
     static SEEN: AtomicU64 = AtomicU64::new(0);
     for cpu in scheduler::online() {

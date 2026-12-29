@@ -187,16 +187,31 @@ pub fn map_kernel(address: u64, physical: u64, flags: u64) -> Result<(), Error> 
     map(kernel_root(), address, physical | flags, 1)
 }
 
+// The page tables above this entry must exist.
+pub fn kernel_entry(address: u64) -> *mut u64 {
+    let mut table = kernel_root();
+    for level in (2..=4).rev() {
+        table = unsafe { *slot(table, address, level) } & ADDRESS;
+    }
+    slot(table, address, 1)
+}
+
 pub fn unmap_unused(address: u64, size: u64) {
     let _guard = KERNEL_TABLES.lock();
     for address in (address..address + size).step_by(PAGE_SIZE as usize) {
-        let mut table = kernel_root();
-        for level in (2..=4).rev() {
-            table = unsafe { *slot(table, address, level) } & ADDRESS;
-        }
-        unsafe { *slot(table, address, 1) = 0 };
+        unsafe { *kernel_entry(address) = 0 };
         arch::flush_page(address);
     }
+}
+
+// Returns the first frame. The caller must flush the TLB of every CPU.
+pub fn unmap_kernel(address: u64, size: u64) -> u64 {
+    let _guard = KERNEL_TABLES.lock();
+    let first = unsafe { *kernel_entry(address) } & ADDRESS;
+    for address in (address..address + size).step_by(PAGE_SIZE as usize) {
+        unsafe { *kernel_entry(address) = 0 };
+    }
+    first
 }
 
 struct Section {

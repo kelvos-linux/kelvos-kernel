@@ -9,7 +9,7 @@ use kelvos_abi::Error;
 use crate::{
     arch, deadlines,
     list::List,
-    memory::tables,
+    memory::{stacks, tables},
     sync::{self, Event, Lock, Rank},
     thread::{ANY_CPU, BLOCKED, DEAD, Entry, NEW, PRIORITIES, READY, RUN, RUNNING, Thread},
 };
@@ -202,6 +202,10 @@ pub fn finish_switch() {
     }
 }
 
+pub fn flush_online_cpus() {
+    arch::flush_cpus(&ONLINE);
+}
+
 pub fn wake_reaper() {
     REAPER.signal();
 }
@@ -220,6 +224,7 @@ pub fn reap(more: fn()) {
             more();
         }
         more();
+        stacks::trim();
     }
 }
 

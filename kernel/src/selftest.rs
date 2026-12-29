@@ -32,6 +32,7 @@ pub fn run(info: &BootInfo) {
             scheduler_tests::idle_halts();
             scheduler_tests::clock(2);
             scheduler_tests::stacks_are_reused();
+            scheduler_tests::unused_stacks_are_freed();
             scheduler_tests::cpu_ids();
             scheduler_tests::cross_interrupts();
             scheduler_tests::priorities();
