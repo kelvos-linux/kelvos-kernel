@@ -55,6 +55,10 @@ impl Account {
             .map_err(|_| Error::Limit)
     }
 
+    pub fn used(&self) -> u64 {
+        self.used.load(Ordering::Relaxed)
+    }
+
     // For small costs of an operation that must not fail.
     pub fn force(&self, bytes: u64) {
         self.used.fetch_add(bytes, Ordering::Relaxed);
@@ -93,6 +97,16 @@ impl Charge {
         self.account.take(bytes)?;
         self.bytes += bytes;
         Ok(())
+    }
+
+    pub fn force(&mut self, bytes: u64) {
+        self.account.force(bytes);
+        self.bytes += bytes;
+    }
+
+    pub fn shrink(&mut self, bytes: u64) {
+        self.account.give_back(bytes);
+        self.bytes -= bytes;
     }
 }
 

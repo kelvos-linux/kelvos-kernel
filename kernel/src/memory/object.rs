@@ -5,7 +5,7 @@ use kelvos_abi::Error;
 use super::{
     PAGE_SIZE,
     account::{Account, Charge},
-    direct, frames,
+    direct, frames, heap,
 };
 use crate::scheduler;
 
@@ -22,7 +22,7 @@ impl MemoryObject {
             return Err(Error::InvalidArgument);
         }
         let count = size / PAGE_SIZE;
-        let list = count * size_of::<u64>() as u64 + size_of::<Self>() as u64;
+        let list = heap::cost(count as usize * size_of::<u64>()) + heap::arc_cost::<Self>();
         let bytes = size.checked_add(list).ok_or(Error::Limit)?;
         let mut object = Self {
             _charge: account.charge(bytes)?,

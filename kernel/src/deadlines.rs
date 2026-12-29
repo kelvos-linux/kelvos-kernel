@@ -15,6 +15,9 @@ struct Item {
     thread: Arc<Thread>,
 }
 
+// The list may have room for twice what it holds, rounded up.
+pub const COST: u64 = 4 * size_of::<Item>() as u64;
+
 struct Heap {
     items: Vec<Item>,
     places: usize,

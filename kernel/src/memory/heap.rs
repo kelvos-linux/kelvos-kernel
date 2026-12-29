@@ -88,6 +88,20 @@ fn order_of(size: usize) -> usize {
         .ilog2() as usize
 }
 
+// What an allocation really takes, with its share of the page.
+pub fn cost(size: usize) -> u64 {
+    if size > LARGEST {
+        return PAGE_SIZE << order_of(size);
+    }
+    let slot = SMALLEST << class_of(size);
+    let slots = (PAGE_SIZE as usize - slot.max(size_of::<Slab>())) / slot;
+    PAGE_SIZE.div_ceil(slots as u64)
+}
+
+pub fn arc_cost<T>() -> u64 {
+    cost(size_of::<T>() + 2 * size_of::<usize>())
+}
+
 unsafe impl GlobalAlloc for Heap {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let size = layout.size().max(layout.align());

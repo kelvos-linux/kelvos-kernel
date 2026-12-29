@@ -1,6 +1,6 @@
 pub mod account;
 pub mod frames;
-mod heap;
+pub mod heap;
 pub mod object;
 pub mod space;
 pub mod stacks;

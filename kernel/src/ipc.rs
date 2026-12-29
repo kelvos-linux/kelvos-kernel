@@ -10,7 +10,10 @@ use crate::{
     arch,
     handles::{Entry, Object, Target},
     list::{Linked, List},
-    memory::account::{Account, Charge},
+    memory::{
+        account::{Account, Charge},
+        heap,
+    },
     process::Process,
     scheduler,
     sync::{Lock, Rank},
@@ -71,7 +74,7 @@ impl Endpoint {
         Arc::try_new(Self {
             state: Lock::new(Rank::Object, state),
             receive_handles: AtomicUsize::new(0),
-            _charge: account.charge(size_of::<Self>() as u64)?,
+            _charge: account.charge(heap::arc_cost::<Self>())?,
         })
         .map_err(|_| Error::NoMemory)
     }
@@ -276,7 +279,7 @@ pub fn call(process: &Process, handle: u64, pointer: u64, deadline: u64) -> Resu
 
     let current = scheduler::current();
     let priority = usize::from(current.priority);
-    let cost = size_of::<Call>() + size_of::<Reply>();
+    let cost = heap::arc_cost::<Call>() + heap::arc_cost::<Reply>();
     let call = Arc::try_new(Call {
         badge,
         state: Lock::new(
@@ -287,7 +290,7 @@ pub fn call(process: &Process, handle: u64, pointer: u64, deadline: u64) -> Resu
                 answer: None,
             },
         ),
-        _charge: process.account.charge(cost as u64)?,
+        _charge: process.account.charge(cost)?,
     })
     .map_err(|_| Error::NoMemory)?;
     let reply = Arc::try_new(Reply {

@@ -5,7 +5,10 @@ use kelvos_abi::Error;
 
 use crate::{
     list::List,
-    memory::account::{Account, Charge},
+    memory::{
+        account::{Account, Charge},
+        heap,
+    },
     scheduler,
     sync::{Lock, Rank},
     thread::{Thread, WAIT},
@@ -29,7 +32,7 @@ impl Notification {
         };
         Arc::try_new(Self {
             state: Lock::new(Rank::Object, state),
-            _charge: account.charge(size_of::<Self>() as u64)?,
+            _charge: account.charge(heap::arc_cost::<Self>())?,
         })
         .map_err(|_| Error::NoMemory)
     }
@@ -86,7 +89,7 @@ impl Watchers {
         bits: u64,
     ) -> Result<(), Error> {
         // The list may have room for four times what it holds.
-        let charge = account.charge(4 * size_of::<Watcher>() as u64)?;
+        let charge = account.charge(heap::cost(4 * size_of::<Watcher>()))?;
         let mut list = self.0.lock();
         let Some(watchers) = list.as_mut() else {
             drop(list);

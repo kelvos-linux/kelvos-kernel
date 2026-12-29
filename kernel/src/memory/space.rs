@@ -5,8 +5,8 @@ use kelvos_abi::{Error, USER_END, USER_START, rights};
 
 use super::{
     PAGE_SIZE,
-    account::Account,
-    frames,
+    account::{Account, Charge},
+    frames, heap,
     object::MemoryObject,
     tables::{self, NO_EXECUTE, WRITE},
 };
@@ -15,17 +15,18 @@ use crate::{
     sync::{Guard, Lock, Rank},
 };
 
-const REGION_COST: u64 = size_of::<Region>() as u64 * 2;
-
 pub struct AddressSpace {
     account: Arc<Account>,
     root: u64,
     cpus: AtomicU64,
     layout: Lock<Layout>,
+    _charge: Charge,
 }
 
 struct Layout {
     regions: Vec<Region>,
+    // For the memory of the list, which never gets smaller.
+    charge: Charge,
     // Unmaps that are removing page tables.
     removing: usize,
     closed: bool,
@@ -37,6 +38,33 @@ struct Region {
     offset: u64,
     memory: Arc<MemoryObject>,
     leaving: bool,
+}
+
+impl Layout {
+    fn list_cost(room: usize) -> u64 {
+        if room == 0 {
+            return 0;
+        }
+        heap::cost(room * size_of::<Region>())
+    }
+
+    fn reserve(
+        &mut self,
+        count: usize,
+        pay: fn(&mut Charge, u64) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let (used, room) = (self.regions.len(), self.regions.capacity());
+        if room - used >= count {
+            return Ok(());
+        }
+        let new = (2 * room).max(8);
+        let cost = Self::list_cost(new) - Self::list_cost(room);
+        pay(&mut self.charge, cost)?;
+        self.regions.try_reserve_exact(new - used).map_err(|_| {
+            self.charge.shrink(cost);
+            Error::NoMemory
+        })
+    }
 }
 
 fn check_range(address: u64, size: u64) -> Result<u64, Error> {
@@ -74,11 +102,9 @@ fn split(regions: &mut Vec<Region>, address: u64) {
 
 impl AddressSpace {
     pub fn new(account: &Arc<Account>) -> Result<Arc<Self>, Error> {
-        account.take(PAGE_SIZE)?;
-        let Some(root) = tables::new_user_root() else {
-            account.give_back(PAGE_SIZE);
-            return Err(Error::NoMemory);
-        };
+        let charge = account.charge(PAGE_SIZE + heap::arc_cost::<Self>())?;
+        let list = account.charge(0)?;
+        let root = tables::new_user_root().ok_or(Error::NoMemory)?;
         Arc::try_new(Self {
             account: account.clone(),
             root,
@@ -87,10 +113,12 @@ impl AddressSpace {
                 Rank::Space,
                 Layout {
                     regions: Vec::new(),
+                    charge: list,
                     removing: 0,
                     closed: false,
                 },
             ),
+            _charge: charge,
         })
         .map_err(|_| Error::NoMemory)
     }
@@ -137,24 +165,22 @@ impl AddressSpace {
         if layout.closed {
             return Err(Error::BadState);
         }
-        let regions = &mut layout.regions;
-        if regions.iter().any(|r| address < r.end && r.start < end) {
+        let taken = |r: &Region| address < r.end && r.start < end;
+        if layout.regions.iter().any(taken) {
             return Err(Error::AlreadyMapped);
         }
-        regions.try_reserve(1).map_err(|_| Error::NoMemory)?;
+        layout.reserve(1, Charge::grow)?;
         let mut unused = Vec::new();
         unused
             .try_reserve(tables::most_tables(address, end))
             .map_err(|_| Error::NoMemory)?;
-        self.account.take(REGION_COST)?;
         let prepared = tables::prepare_user(self.root, address, end, &mut || self.new_table());
         if let Err(error) = prepared {
-            self.account.give_back(REGION_COST);
             self.detach(layout, address, end, unused);
             return Err(error);
         }
         tables::map_user(self.root, address, memory.frames(offset, size), flags);
-        regions.push(Region {
+        layout.regions.push(Region {
             start: address,
             end,
             offset,
@@ -169,8 +195,8 @@ impl AddressSpace {
         let within = |region: &Region| region.start < end && address < region.end;
 
         let mut layout = self.layout.lock();
-        let regions = &mut layout.regions;
-        let covered: u64 = regions
+        let covered: u64 = layout
+            .regions
             .iter()
             .filter(|region| within(region) && !region.leaving)
             .map(|region| region.end.min(end) - region.start.max(address))
@@ -178,7 +204,12 @@ impl AddressSpace {
         if covered != size {
             return Err(Error::InvalidArgument);
         }
-        regions.try_reserve(2).map_err(|_| Error::NoMemory)?;
+        // An unmap may split two regions, and must work when the budget is used up.
+        layout.reserve(2, |charge, bytes| {
+            charge.force(bytes);
+            Ok(())
+        })?;
+        let regions = &mut layout.regions;
         let mut unused = Vec::new();
         unused
             .try_reserve(tables::most_tables(address, end))
@@ -187,11 +218,8 @@ impl AddressSpace {
         ended
             .try_reserve(regions.iter().filter(|region| within(region)).count())
             .map_err(|_| Error::NoMemory)?;
-        let before = regions.len();
         split(regions, address);
         split(regions, end);
-        self.account
-            .force((regions.len() - before) as u64 * REGION_COST);
         for region in regions.iter_mut().filter(|region| within(region)) {
             region.leaving = true;
         }
@@ -203,7 +231,6 @@ impl AddressSpace {
             ended.push(layout.regions.swap_remove(index));
         }
         drop(layout);
-        self.account.give_back(ended.len() as u64 * REGION_COST);
         Ok(())
     }
 
@@ -243,7 +270,6 @@ impl AddressSpace {
             let region = layout.regions.swap_remove(index);
             drop(layout);
             drop(region);
-            self.account.give_back(REGION_COST);
             layout = self.layout.lock();
         }
     }
@@ -253,6 +279,5 @@ impl Drop for AddressSpace {
     fn drop(&mut self) {
         self.close();
         frames::free(self.root, 0);
-        self.account.give_back(PAGE_SIZE);
     }
 }

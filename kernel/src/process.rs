@@ -16,12 +16,12 @@ use kelvos_abi::{
 use kelvos_elf::Program;
 
 use crate::{
-    boot,
+    boot, deadlines,
     handles::{Entry, HandleTable, Kind, Object, Source},
     ipc::Endpoint,
     memory::{
-        account::{Account, SpawnPermit},
-        frames,
+        account::{Account, Charge, SpawnPermit},
+        frames, heap,
         object::MemoryObject,
         page_up,
         space::AddressSpace,
@@ -51,8 +51,14 @@ pub struct Process {
     pub watchers: Watchers,
 }
 
+struct Member {
+    thread: Weak<Thread>,
+    // The memory of a thread stays until it leaves the list.
+    _charge: Charge,
+}
+
 struct Life {
-    threads: Vec<Weak<Thread>>,
+    threads: Vec<Member>,
     running: usize,
     started: bool,
     status: ProcessStatus,
@@ -70,8 +76,10 @@ const RUNNING: ProcessStatus = ProcessStatus {
 
 impl Process {
     pub fn new(account: Arc<Account>, max_priority: u8) -> Result<Arc<Self>, Error> {
-        let cost = size_of::<Self>() + size_of::<HandleTable>();
-        let table = HandleTable::new(account.charge(cost as u64)?);
+        let cost = heap::arc_cost::<Self>()
+            + heap::arc_cost::<Account>()
+            + heap::cost(size_of::<HandleTable>());
+        let table = HandleTable::new(account.charge(cost)?);
         let table = Box::try_new(table).map_err(|_| Error::NoMemory)?;
         let process = Self {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
@@ -106,8 +114,11 @@ impl Process {
         if !in_user_space(entry) || !in_user_space(stack) {
             return Err(Error::InvalidArgument);
         }
-        let cost = stacks::SIZE + size_of::<Thread>() as u64;
-        let charge = self.account.charge(cost)?;
+        let ended = |member: &Member| member.thread.strong_count() == 0;
+        self.life.lock().threads.retain(|member| !ended(member));
+        let charge = self.account.charge(stacks::COST + deadlines::COST)?;
+        let member_cost = heap::arc_cost::<Thread>() + heap::cost(4 * size_of::<Member>());
+        let member_charge = self.account.charge(member_cost)?;
         let start = thread::Entry::User {
             entry,
             stack,
@@ -121,12 +132,15 @@ impl Process {
         if self.is_dying() {
             return Err(Error::BadState);
         }
-        life.threads.retain(|thread| thread.strong_count() > 0);
+        life.threads.retain(|member| !ended(member));
         if life.threads.len() >= MOST_THREADS {
             return Err(Error::Limit);
         }
         life.threads.try_reserve(1).map_err(|_| Error::NoMemory)?;
-        life.threads.push(Arc::downgrade(&thread));
+        life.threads.push(Member {
+            thread: Arc::downgrade(&thread),
+            _charge: member_charge,
+        });
         drop(life);
         Ok(thread)
     }
@@ -150,7 +164,7 @@ impl Process {
             return;
         }
         life.status = ProcessStatus { state, code };
-        for thread in life.threads.iter().filter_map(Weak::upgrade) {
+        for thread in life.threads.iter().filter_map(|m| m.thread.upgrade()) {
             if !scheduler::wake(&thread) {
                 scheduler::interrupt(&thread);
             }
@@ -171,7 +185,7 @@ impl Process {
         let started = life.started;
         let threads = core::mem::take(&mut life.threads);
         drop(life);
-        for thread in threads.iter().filter_map(Weak::upgrade) {
+        for thread in threads.iter().filter_map(|m| m.thread.upgrade()) {
             // The others are told once they have ended.
             if thread.state.load(Ordering::Relaxed) == thread::NEW {
                 thread.watchers.finish();

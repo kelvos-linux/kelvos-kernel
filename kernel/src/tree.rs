@@ -5,7 +5,10 @@ use kelvos_abi::Error;
 
 use crate::{
     handles::Target,
-    memory::account::{Account, Charge},
+    memory::{
+        account::{Account, Charge},
+        heap,
+    },
     scheduler,
     sync::{Lock, Rank},
 };
@@ -53,7 +56,7 @@ impl Node {
         Arc::try_new(Self {
             target: Lock::new(Rank::Node, None),
             links: UnsafeCell::new(links),
-            _charge: account.charge(size_of::<Self>() as u64 + 16)?,
+            _charge: account.charge(heap::arc_cost::<Self>())?,
         })
         .map_err(|_| Error::NoMemory)
     }

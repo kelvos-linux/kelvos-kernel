@@ -14,6 +14,8 @@ const END: u64 = 0xffff_e000_0000_0000;
 const ORDER: usize = 3;
 pub const SIZE: u64 = PAGE_SIZE << ORDER;
 const SLOT: u64 = 2 * SIZE;
+// The memory and a share of the page table.
+pub const COST: u64 = SIZE + SLOT / 512;
 const GROUP: usize = 32;
 pub const MOST_UNUSED: u64 = 2 * GROUP as u64;
 

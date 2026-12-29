@@ -1,11 +1,21 @@
-use alloc::vec::Vec;
+use alloc::{sync::Arc, vec::Vec};
 
 use kelvos_abi::{Error, PAGE_SIZE, ProcessStatus, rights, state};
 
 use crate::{
     arch, boot,
-    memory::{account::Account, direct, frames, object::MemoryObject, space::AddressSpace, stacks},
-    process, scheduler,
+    handles::{Entry, Object},
+    ipc::Endpoint,
+    memory::{
+        account::{Account, SpawnPermit},
+        direct, frames,
+        object::MemoryObject,
+        space::AddressSpace,
+        stacks,
+    },
+    notification::Notification,
+    process::{self, Process},
+    scheduler,
     thread::{self, Options},
 };
 
@@ -24,7 +34,7 @@ fn run_checks(arguments: &[u64]) -> ProcessStatus {
     process::wait(&process::start(checks(), arguments).unwrap())
 }
 
-fn account() -> alloc::sync::Arc<Account> {
+fn account() -> Arc<Account> {
     Account::new(1 << 40).unwrap()
 }
 
@@ -69,6 +79,7 @@ pub fn run() {
 
     protections();
     nothing_is_lost();
+    limits_are_honest();
     crate::handles::tests::table();
     objects("objects");
     objects("ipc");
@@ -124,6 +135,85 @@ fn nothing_is_lost() {
     scheduler::sleep(10_000_000);
     let after = frames::free_count();
     assert!(after + 8 >= before, "processes leak: {before} {after}");
+}
+
+// Other CPUs may still be freeing memory.
+fn settled_free_frames() -> u64 {
+    let free = || frames::free_count() + stacks::unused_frames();
+    let mut last = free();
+    loop {
+        scheduler::sleep(20_000_000);
+        let now = free();
+        if now == last {
+            return now;
+        }
+        last = now;
+    }
+}
+
+fn limits_are_honest() {
+    fn check<T>(name: &str, count: usize, make: impl Fn(&Arc<Account>) -> T) {
+        let account = account();
+        let mut held = Vec::with_capacity(count);
+        let before = settled_free_frames();
+        held.extend((0..count).map(|_| make(&account)));
+        let really = (before - settled_free_frames()) * PAGE_SIZE;
+        let charged = account.used();
+        crate::println!("{count} x {name}: {charged} bytes charged, {really} used");
+        // Shared pages may be partly empty.
+        assert!(
+            really <= charged + 8 * PAGE_SIZE,
+            "{name} uses more than it pays for"
+        );
+    }
+    check("endpoint", 1000, |a| Endpoint::new(a).unwrap());
+    check("notification", 1000, |a| Notification::new(a).unwrap());
+    let permit = SpawnPermit::new(0).unwrap();
+    check("handle", 1000, |a| {
+        Entry::new(a, Object::SpawnPermit(permit.clone()), 0).unwrap()
+    });
+    check("small memory", 500, |a| {
+        MemoryObject::new(a, PAGE_SIZE).unwrap()
+    });
+    check("memory with a long list", 50, |a| {
+        MemoryObject::new(a, 129 * PAGE_SIZE).unwrap()
+    });
+    check("process", 200, |a| Process::new(a.clone(), 0).unwrap());
+    check("process with handles", 20, |a| {
+        let process = Process::new(a.clone(), 0).unwrap();
+        for _ in 0..600 {
+            let notification = Notification::new(a).unwrap();
+            process
+                .insert(Object::Notification(notification), 0)
+                .unwrap();
+        }
+        process
+    });
+    check("process with regions", 20, |a| {
+        let process = Process::new(a.clone(), 0).unwrap();
+        let memory = MemoryObject::new(a, PAGE_SIZE).unwrap();
+        for page in 0..300 {
+            let address = ADDRESS + 2 * page * PAGE_SIZE;
+            let space = &process.space;
+            space
+                .map(&memory, 0, address, PAGE_SIZE, rights::READ)
+                .unwrap();
+        }
+        process
+    });
+    check("process with ended threads", 10, |a| {
+        let process = Process::new(a.clone(), 0).unwrap();
+        for _ in 0..200 {
+            process.create_thread(ADDRESS, ADDRESS, 0, 0).unwrap();
+        }
+        process
+    });
+    check("process with threads", 10, |a| {
+        let process = Process::new(a.clone(), 0).unwrap();
+        let new = || process.create_thread(ADDRESS, ADDRESS, 0, 0).unwrap();
+        let threads: Vec<_> = (0..100).map(|_| new()).collect();
+        (process, threads)
+    });
 }
 
 fn with_user_page(entry: fn(u64)) -> ! {

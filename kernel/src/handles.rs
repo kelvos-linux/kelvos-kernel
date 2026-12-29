@@ -6,6 +6,7 @@ use crate::{
     ipc::{Endpoint, Receiver, Reply},
     memory::{
         account::{Account, Charge, SpawnPermit},
+        heap,
         object::MemoryObject,
     },
     notification::Notification,
@@ -182,6 +183,13 @@ pub struct HandleTable {
     pub next: Option<alloc::boxed::Box<HandleTable>>,
 }
 
+fn table_cost(slots: usize) -> u64 {
+    if slots == 0 {
+        return 0;
+    }
+    heap::cost(slots * size_of::<Slot>()) + heap::cost(slots * size_of::<u32>())
+}
+
 impl HandleTable {
     pub fn new(charge: Charge) -> Self {
         Self {
@@ -207,8 +215,7 @@ impl HandleTable {
         self.free
             .try_reserve_exact(missing)
             .map_err(|_| Error::NoMemory)?;
-        self.charge
-            .grow((more * (size_of::<Slot>() + size_of::<u32>())) as u64)?;
+        self.charge.grow(table_cost(new) - table_cost(old))?;
         for index in (old..new).rev() {
             self.free.push(index as u32);
         }
