@@ -6,6 +6,7 @@ use kelvos_abi::Error;
 use crate::{
     handles::Target,
     memory::account::{Account, Charge},
+    scheduler,
     sync::{Lock, Rank},
 };
 
@@ -164,5 +165,6 @@ pub fn revoke(top: &Arc<Node>) {
         }
         drop(tree);
         drop(removed);
+        scheduler::let_others_run();
     }
 }

@@ -228,6 +228,12 @@ pub fn yield_now() {
     schedule();
 }
 
+// Long work calls this between steps, with no lock held.
+pub fn let_others_run() {
+    sync::assert_unlocked();
+    arch::take_interrupts();
+}
+
 pub fn exit() -> ! {
     current().state.store(DEAD, Ordering::Release);
     schedule();

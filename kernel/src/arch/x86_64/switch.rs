@@ -33,6 +33,11 @@ pub fn wait_for_interrupt() {
     unsafe { asm!("sti", "hlt", "cli", options(nomem, nostack)) };
 }
 
+// The CPU takes no interrupt before the instruction after STI has run.
+pub fn take_interrupts() {
+    unsafe { asm!("sti", "nop", "cli", options(nostack)) };
+}
+
 pub fn with_interrupts<T>(work: impl FnOnce() -> T) -> T {
     unsafe { asm!("sti", options(nostack)) };
     let result = work();

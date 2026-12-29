@@ -7,6 +7,9 @@ use super::{
     account::{Account, Charge},
     direct, frames,
 };
+use crate::scheduler;
+
+const STEP: usize = 64;
 
 pub struct MemoryObject {
     frames: Vec<u64>,
@@ -29,7 +32,13 @@ impl MemoryObject {
             .frames
             .try_reserve_exact(count as usize)
             .map_err(|_| Error::NoMemory)?;
-        for _ in 0..count {
+        for index in 0..count as usize {
+            if index % STEP == STEP - 1 {
+                scheduler::let_others_run();
+                if scheduler::is_dying() {
+                    return Err(Error::BadState);
+                }
+            }
             let frame = frames::allocate_zeroed().ok_or(Error::NoMemory)?;
             object.frames.push(frame);
         }
@@ -48,6 +57,10 @@ impl MemoryObject {
         }
     }
 
+    pub fn frames(&self, offset: u64, size: u64) -> &[u64] {
+        &self.frames[(offset / PAGE_SIZE) as usize..][..(size / PAGE_SIZE) as usize]
+    }
+
     pub fn frame(&self, offset: u64) -> u64 {
         self.frames[(offset / PAGE_SIZE) as usize]
     }
@@ -55,8 +68,13 @@ impl MemoryObject {
 
 impl Drop for MemoryObject {
     fn drop(&mut self) {
-        for &frame in &self.frames {
-            frames::free(frame, 0);
+        for step in self.frames.chunks(STEP) {
+            for &frame in step {
+                frames::free(frame, 0);
+            }
+            if step.len() == STEP {
+                scheduler::let_others_run();
+            }
         }
     }
 }

@@ -229,6 +229,7 @@ fn debug_write(address: u64, length: u64) -> Result<u64, Error> {
         let size = buffer.len().min((length - offset) as usize);
         arch::copy_from_user(&mut buffer[..size], address + offset)?;
         crate::log::write_bytes(&buffer[..size]);
+        scheduler::let_others_run();
     }
     Ok(0)
 }

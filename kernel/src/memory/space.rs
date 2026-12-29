@@ -153,10 +153,7 @@ impl AddressSpace {
             self.detach(layout, address, end, unused);
             return Err(error);
         }
-        for page in (0..size).step_by(PAGE_SIZE as usize) {
-            let frame = memory.frame(offset + page);
-            tables::map_user(self.root, address + page, frame, flags);
-        }
+        tables::map_user(self.root, address, memory.frames(offset, size), flags);
         regions.push(Region {
             start: address,
             end,

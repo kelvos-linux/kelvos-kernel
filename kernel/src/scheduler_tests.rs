@@ -181,6 +181,37 @@ pub fn deadlines() {
     assert!(median < 5000, "waits end too late");
 }
 
+pub fn long_calls_let_others_run() {
+    const ROUNDS: usize = 20;
+    static STOP: AtomicBool = AtomicBool::new(false);
+    static WAKES: AtomicU64 = AtomicU64::new(0);
+    let options = Options {
+        priority: thread::HIGHEST,
+        ..on(arch::cpu_id())
+    };
+    let sleeper = thread::spawn_with(options, || {
+        while !STOP.load(Ordering::Relaxed) {
+            scheduler::sleep(MILLISECOND);
+            WAKES.fetch_add(1, Ordering::Relaxed);
+        }
+    });
+    let wakes = || WAKES.load(Ordering::Relaxed);
+    let account = account();
+    let (mut creating, mut freeing) = (0, 0);
+    for _ in 0..ROUNDS {
+        let start = wakes();
+        let memory = MemoryObject::new(&account, 64 << 20).unwrap();
+        let created = wakes();
+        drop(memory);
+        creating += created - start;
+        freeing += wakes() - created;
+    }
+    STOP.store(true, Ordering::Relaxed);
+    join(&sleeper);
+    crate::println!("{creating} wakes while creating memory, {freeing} while freeing it");
+    assert!(creating > 0 && freeing > 0, "a long call blocked the CPU");
+}
+
 pub fn sleep_and_wake(pairs: u64) {
     static PING: Event = Event::new();
     static PONG: Event = Event::new();

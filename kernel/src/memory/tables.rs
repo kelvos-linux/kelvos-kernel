@@ -91,8 +91,23 @@ pub fn prepare_user(root: u64, start: u64, end: u64, allocate: Allocate) -> Resu
     Ok(())
 }
 
-pub fn map_user(root: u64, address: u64, physical: u64, flags: u64) {
-    map(root, address, physical | flags | USER, 1).expect("page tables were not prepared");
+pub fn map_user(root: u64, mut address: u64, mut frames: &[u64], flags: u64) {
+    assert!(
+        flags & WRITE == 0 || flags & NO_EXECUTE != 0,
+        "writable and executable mapping"
+    );
+    while !frames.is_empty() {
+        let table = table_for(root, address, 1, &mut || Err(Error::NoMemory))
+            .expect("page tables were not prepared");
+        let room = 512 - (address / PAGE_SIZE % 512) as usize;
+        let (now, later) = frames.split_at(room.min(frames.len()));
+        let first = slot(table, address, 1);
+        for (index, &frame) in now.iter().enumerate() {
+            unsafe { *first.add(index) = frame | flags | USER | PRESENT };
+        }
+        address += now.len() as u64 * PAGE_SIZE;
+        frames = later;
+    }
 }
 
 pub fn most_tables(start: u64, end: u64) -> usize {

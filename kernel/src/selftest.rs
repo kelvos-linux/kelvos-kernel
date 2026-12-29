@@ -36,6 +36,7 @@ pub fn run(info: &BootInfo) {
             scheduler_tests::cross_interrupts();
             scheduler_tests::priorities();
             scheduler_tests::deadlines();
+            scheduler_tests::long_calls_let_others_run();
             scheduler_tests::sleep_and_wake(20_000);
             scheduler_tests::wake_latency();
             scheduler_tests::map_stress(2);
