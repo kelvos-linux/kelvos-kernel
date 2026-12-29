@@ -46,3 +46,11 @@ The second command, run in this folder, installs the compiler version from `rust
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).
+
+Unless you state otherwise, any contribution you submit for inclusion in KelvOS is under the same license.
+
+The bootloader files in `vendor/limine/` have their own [license](vendor/limine/LICENSE).
