@@ -9,7 +9,8 @@ use kelvos_sdk::{
     program::{self, Limits},
 };
 use kelvos_user::{
-    create_and_kill, find_budget, small_process, small_thread, whole_budget_is_back,
+    create_and_kill, find_budget, join, small_process, small_thread, start_thread,
+    whole_budget_is_back,
 };
 
 entry!(main);
@@ -33,6 +34,7 @@ fn main(argument: u64) -> u32 {
     chain(info);
     create_and_kill(info, 300);
     races(info);
+    map_while_unmapping();
     whole_budget_is_back(info, budget);
     println!("objects, handles and processes work");
     0
@@ -348,4 +350,41 @@ fn races(info: &BootInfo) {
     }
     // The helpers may still be leaving their stacks, so those stay mapped.
     calls::handle_close(stacks).unwrap();
+}
+
+const REUSED: u64 = 0x5100_0000;
+const REUSED_SIZE: u64 = 64 * PAGE_SIZE;
+const REUSE_ROUNDS: u32 = 500;
+static UNMAPPING: AtomicU32 = AtomicU32::new(0);
+static MAPPED: AtomicU32 = AtomicU32::new(0);
+
+extern "C" fn map_again(_: u64) -> ! {
+    for round in 1..=REUSE_ROUNDS {
+        let memory = calls::memory_create(PAGE_SIZE).unwrap();
+        while UNMAPPING.load(Ordering::Acquire) < round {
+            calls::thread_yield();
+        }
+        while calls::memory_map(OWN, memory, 0, REUSED, PAGE_SIZE, READ_WRITE).is_err() {
+            calls::thread_yield();
+        }
+        calls::handle_close(memory).unwrap();
+        MAPPED.store(round, Ordering::Release);
+    }
+    calls::thread_exit()
+}
+
+fn map_while_unmapping() {
+    let thread = start_thread(0, map_again, 0, 16);
+    for round in 1..=REUSE_ROUNDS {
+        let memory = calls::memory_create(REUSED_SIZE).unwrap();
+        calls::memory_map(OWN, memory, 0, REUSED, REUSED_SIZE, READ_WRITE).unwrap();
+        calls::handle_close(memory).unwrap();
+        UNMAPPING.store(round, Ordering::Release);
+        calls::memory_unmap(OWN, REUSED, REUSED_SIZE).unwrap();
+        while MAPPED.load(Ordering::Acquire) < round {
+            calls::thread_yield();
+        }
+        calls::memory_unmap(OWN, REUSED, PAGE_SIZE).expect("a new mapping was lost");
+    }
+    join(thread);
 }

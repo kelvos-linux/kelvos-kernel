@@ -186,6 +186,10 @@ impl AddressSpace {
         unused
             .try_reserve(tables::most_tables(address, end))
             .map_err(|_| Error::NoMemory)?;
+        let mut ended = Vec::new();
+        ended
+            .try_reserve(regions.iter().filter(|region| within(region)).count())
+            .map_err(|_| Error::NoMemory)?;
         let before = regions.len();
         split(regions, address);
         split(regions, end);
@@ -195,16 +199,15 @@ impl AddressSpace {
             region.leaving = true;
         }
         self.detach(layout, address, end, unused);
-        loop {
-            let mut layout = self.layout.lock();
-            let Some(index) = layout.regions.iter().position(within) else {
-                return Ok(());
-            };
-            let region = layout.regions.swap_remove(index);
-            drop(layout);
-            drop(region);
-            self.account.give_back(REGION_COST);
+
+        // Taken out together: once the lock is released, the range can be mapped again.
+        let mut layout = self.layout.lock();
+        while let Some(index) = layout.regions.iter().position(within) {
+            ended.push(layout.regions.swap_remove(index));
         }
+        drop(layout);
+        self.account.give_back(ended.len() as u64 * REGION_COST);
+        Ok(())
     }
 
     fn new_table(&self) -> Result<u64, Error> {
