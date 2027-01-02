@@ -8,7 +8,10 @@ use super::{
     account::{Account, Charge},
     direct, frames, heap,
 };
-use crate::{device::Device, scheduler};
+use crate::{
+    device::{BufferUse, Device},
+    scheduler,
+};
 
 const STEP: usize = 64;
 
@@ -26,6 +29,10 @@ enum Backing {
         // Shown instead of pages that a driver must not reach.
         hidden: Option<u64>,
         _device: Arc<Device>,
+    },
+    // The device decides when the frames are free.
+    Buffer {
+        _use: BufferUse,
     },
 }
 
@@ -100,6 +107,28 @@ impl MemoryObject {
         .map_err(|_| Error::NoMemory)
     }
 
+    pub fn buffer(
+        account: &Arc<Account>,
+        buffer: BufferUse,
+        size: u64,
+    ) -> Result<Arc<Self>, Error> {
+        let count = size / PAGE_SIZE;
+        let list = heap::cost(count as usize * size_of::<u64>()) + heap::arc_cost::<Self>();
+        let charge = account.charge(list)?;
+        let mut frames = Vec::new();
+        frames
+            .try_reserve_exact(count as usize)
+            .map_err(|_| Error::NoMemory)?;
+        frames.extend((0..count).map(|index| buffer.start + index * PAGE_SIZE));
+        Arc::try_new(Self {
+            shareable: true,
+            frames,
+            backing: Backing::Buffer { _use: buffer },
+            _charge: charge,
+        })
+        .map_err(|_| Error::NoMemory)
+    }
+
     pub fn is_registers(&self) -> bool {
         matches!(self.backing, Backing::Registers { .. })
     }
@@ -127,11 +156,15 @@ impl MemoryObject {
 
 impl Drop for MemoryObject {
     fn drop(&mut self) {
-        if let Backing::Registers { hidden, .. } = &self.backing {
-            if let Some(page) = *hidden {
-                frames::free(page, 0);
+        match &self.backing {
+            Backing::Ram => {}
+            Backing::Buffer { .. } => return,
+            Backing::Registers { hidden, .. } => {
+                if let Some(page) = *hidden {
+                    frames::free(page, 0);
+                }
+                return;
             }
-            return;
         }
         for step in self.frames.chunks(STEP) {
             for &frame in step {

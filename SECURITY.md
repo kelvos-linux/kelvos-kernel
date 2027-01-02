@@ -15,4 +15,10 @@ Include what an attacker can do, the steps or program that shows it, and the com
 - Use of a handle without the needed right, or after it was revoked
 - Use of more resources than the limit allows
 
+## Known limit: device drivers
+
+KelvOS does not use an IOMMU yet. A program that may start a device, which needs a device handle with the START right, can make that device read and write all memory. Give this right only to programs that you trust as much as the kernel.
+
+## Versions
+
 Only the latest version on the `main` branch gets fixes.

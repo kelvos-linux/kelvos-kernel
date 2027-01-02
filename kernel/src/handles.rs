@@ -3,7 +3,7 @@ use alloc::{sync::Arc, vec::Vec};
 use kelvos_abi::{Error, rights};
 
 use crate::{
-    device::{Device, DevicePermit},
+    device::{Device, DevicePermit, Running},
     ipc::{Endpoint, Receiver, Reply},
     memory::{
         account::{Account, Charge, SpawnPermit},
@@ -31,6 +31,7 @@ pub enum Object {
     Notification(Arc<Notification>),
     DevicePermit(Arc<DevicePermit>),
     Device(Arc<Device>),
+    Running(#[allow(dead_code)] Arc<Running>),
 }
 
 impl Object {
@@ -42,7 +43,7 @@ impl Object {
             Self::Memory(_) => rights::DUPLICATE | rights::READ | rights::WRITE | rights::EXECUTE,
             Self::SpawnPermit(_) => COPY | rights::CREATE,
             Self::Endpoint(_) => COPY | rights::SEND | rights::RECEIVE,
-            Self::Reply(_) => 0,
+            Self::Reply(_) | Self::Running(_) => 0,
             Self::Notification(_) => COPY | rights::SIGNAL | rights::WAIT,
             Self::DevicePermit(_) => COPY | rights::READ | rights::CREATE,
             Self::Device(_) => COPY | rights::READ | rights::START,

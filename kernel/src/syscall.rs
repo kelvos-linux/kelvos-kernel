@@ -114,6 +114,8 @@ fn dispatch(number: u64, arguments: [u64; 6]) -> Result<u64, Error> {
             device.read(b, c)
         }
         call::DEVICE_MEMORY => device_memory(a, b),
+        call::DEVICE_START => device_start(a),
+        call::DEVICE_BUFFER => device_buffer(a, b, c),
         _ => Err(Error::NotSupported),
     }
 }
@@ -241,6 +243,26 @@ fn device_memory(device: u64, area: u64) -> Result<u64, Error> {
     let device = Device::of(&source.object).ok_or(Error::WrongType)?;
     source.need(rights::START)?;
     let memory = device.registers(&process.account, area)?;
+    process.insert_below(&source.node, Object::Memory(memory))
+}
+
+// The device stops when the new handle is closed.
+fn device_start(device: u64) -> Result<u64, Error> {
+    let process = process::current();
+    let source = process.source(device)?;
+    let device = Device::of(&source.object).ok_or(Error::WrongType)?;
+    source.need(rights::START)?;
+    let running = device.start(&process.account)?;
+    process.insert_below(&source.node, Object::Running(running))
+}
+
+fn device_buffer(device: u64, size: u64, out: u64) -> Result<u64, Error> {
+    let process = process::current();
+    let source = process.source(device)?;
+    let device = Device::of(&source.object).ok_or(Error::WrongType)?;
+    source.need(rights::START)?;
+    let (memory, address) = device.buffer(&process.account, size)?;
+    arch::copy_to_user(out, &address.to_le_bytes())?;
     process.insert_below(&source.node, Object::Memory(memory))
 }
 

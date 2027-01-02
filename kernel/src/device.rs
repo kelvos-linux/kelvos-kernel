@@ -1,4 +1,4 @@
-use alloc::sync::Arc;
+use alloc::{sync::Arc, vec::Vec};
 use core::{
     ops::Range,
     sync::atomic::{AtomicU64, Ordering},
@@ -11,7 +11,7 @@ use crate::{
     memory::{
         PAGE_SIZE,
         account::{Account, Charge},
-        frames, heap,
+        direct, frames, heap,
         object::MemoryObject,
     },
     scheduler,
@@ -32,8 +32,12 @@ const CAPABILITIES: u64 = 0x34;
 
 // Bits of COMMAND, with the status in the upper half.
 const USE_MEMORY: u32 = 1 << 1;
+const REACH_MEMORY: u32 = 1 << 2;
 const NO_PIN_INTERRUPTS: u32 = 1 << 10;
 const HAS_CAPABILITIES: u32 = 1 << 20;
+
+const LARGEST_BUFFER: u64 = PAGE_SIZE << frames::MAX_ORDER;
+const STEP: u64 = 64;
 
 const MSIX: u32 = 0x11;
 const MSIX_ENTRY: u64 = 16;
@@ -52,6 +56,33 @@ pub struct Device {
     claim: Claim,
     areas: [Area; 6],
     interrupts: Option<InterruptTable>,
+    state: Lock<State>,
+    _charge: Charge,
+}
+
+struct State {
+    running: bool,
+    buffers: Vec<Buffer>,
+}
+
+// Memory in one piece that the device may use. Dropping it frees the memory.
+struct Buffer {
+    start: u64,
+    order: usize,
+    // Nobody uses it any more, except perhaps the device.
+    released: bool,
+    _charge: Charge,
+}
+
+// Held by the memory object of a buffer.
+pub struct BufferUse {
+    device: Arc<Device>,
+    pub start: u64,
+}
+
+// The device can reach memory until this is dropped.
+pub struct Running {
+    device: Arc<Device>,
     _charge: Charge,
 }
 
@@ -247,6 +278,13 @@ impl Device {
             claim,
             areas,
             interrupts,
+            state: Lock::new(
+                Rank::Device,
+                State {
+                    running: false,
+                    buffers: Vec::new(),
+                },
+            ),
             _charge: charge,
         })
         .map_err(|_| Error::NoMemory)
@@ -274,6 +312,74 @@ impl Device {
         MemoryObject::registers(account, self, start, size, hidden)
     }
 
+    pub fn start(self: &Arc<Self>, account: &Arc<Account>) -> Result<Arc<Running>, Error> {
+        let charge = account.charge(heap::arc_cost::<Running>())?;
+        let mut state = self.state.lock();
+        if state.running {
+            return Err(Error::BadState);
+        }
+        state.running = true;
+        self.set_command(REACH_MEMORY);
+        drop(state);
+        // If this fails, dropping the value stops the device again.
+        Arc::try_new(Running {
+            device: self.clone(),
+            _charge: charge,
+        })
+        .map_err(|_| Error::NoMemory)
+    }
+
+    fn stop(&self) {
+        let mut state = self.state.lock();
+        self.set_command(0);
+        state.running = false;
+        state.buffers.retain(|buffer| !buffer.released);
+    }
+
+    fn set_command(&self, more: u32) {
+        let config = Config::lock(self.claim.address);
+        config.write(COMMAND, NO_PIN_INTERRUPTS | USE_MEMORY | more);
+        // The answer comes after everything that the device wrote before.
+        config.read(COMMAND);
+    }
+
+    // Returns the memory and its physical address.
+    pub fn buffer(
+        self: &Arc<Self>,
+        account: &Arc<Account>,
+        size: u64,
+    ) -> Result<(Arc<MemoryObject>, u64), Error> {
+        if size == 0 || !size.is_multiple_of(PAGE_SIZE) || size > LARGEST_BUFFER {
+            return Err(Error::InvalidArgument);
+        }
+        let order = (size / PAGE_SIZE).next_power_of_two().ilog2() as usize;
+        let place = heap::cost(4 * size_of::<Buffer>());
+        let charge = account.charge((PAGE_SIZE << order) + place)?;
+        let start = frames::allocate(order).ok_or(Error::NoMemory)?;
+        let buffer = Buffer {
+            start,
+            order,
+            released: false,
+            _charge: charge,
+        };
+        for index in 0..1 << order {
+            unsafe { direct::<u8>(start + index * PAGE_SIZE).write_bytes(0, PAGE_SIZE as usize) };
+            if index % STEP == STEP - 1 {
+                scheduler::let_others_run();
+            }
+        }
+
+        let mut state = self.state.lock();
+        state.buffers.try_reserve(1).map_err(|_| Error::NoMemory)?;
+        state.buffers.push(buffer);
+        drop(state);
+        let buffer = BufferUse {
+            device: self.clone(),
+            start,
+        };
+        Ok((MemoryObject::buffer(account, buffer, size)?, start))
+    }
+
     pub fn read(&self, offset: u64, width: u64) -> Result<u64, Error> {
         let mask = match width {
             1 => 0xff,
@@ -286,5 +392,32 @@ impl Device {
         }
         let value = u64::from(config(self.claim.address, offset));
         Ok((value >> (offset % 4 * 8)) & mask)
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.device.stop();
+    }
+}
+
+impl Drop for BufferUse {
+    fn drop(&mut self) {
+        let mut state = self.device.state.lock();
+        let running = state.running;
+        let this = |buffer: &Buffer| buffer.start == self.start;
+        let index = state.buffers.iter().position(this);
+        let index = index.expect("the device does not know its buffer");
+        if running {
+            state.buffers[index].released = true;
+        } else {
+            state.buffers.swap_remove(index);
+        }
+    }
+}
+
+impl Drop for Buffer {
+    fn drop(&mut self) {
+        frames::free(self.start, self.order);
     }
 }

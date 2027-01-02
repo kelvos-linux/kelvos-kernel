@@ -193,3 +193,18 @@ pub fn device_read(device: Handle, offset: u64, width: u64) -> Result<u64, Error
 pub fn device_memory(device: Handle, area: u64) -> Result<Handle, Error> {
     raw(call::DEVICE_MEMORY, [device.0, area, 0, 0, 0, 0]).map(Handle)
 }
+
+// Lets the device reach memory until the new handle is closed.
+pub fn device_start(device: Handle) -> Result<Handle, Error> {
+    raw(call::DEVICE_START, [device.0, 0, 0, 0, 0, 0]).map(Handle)
+}
+
+// Memory in one piece of at most 4 MiB, and its address for the device.
+pub fn device_buffer(device: Handle, size: u64) -> Result<(Handle, u64), Error> {
+    let mut address = 0;
+    let out = &raw mut address as u64;
+    let memory = raw(call::DEVICE_BUFFER, [device.0, size, out, 0, 0, 0])?;
+    Ok((Handle(memory), unsafe {
+        (&raw const address).read_volatile()
+    }))
+}
