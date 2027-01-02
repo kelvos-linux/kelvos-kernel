@@ -187,6 +187,7 @@ pub fn schedule() {
     }
     if next.space.is_some() {
         next.float.restore();
+        arch::set_local(next.local.load(Ordering::Relaxed));
     }
     arch::set_kernel_stack(next.stack_top());
     let save = previous.stack_pointer.get();

@@ -57,6 +57,8 @@ pub struct Thread {
     pub stack_pointer: UnsafeCell<u64>,
     links: [UnsafeCell<Option<Arc<Thread>>>; 2],
     pub wait_mask: AtomicU64,
+    // Where the program keeps the data of this thread.
+    pub local: AtomicU64,
     pub place: Place,
     pub watchers: Watchers,
     stack: Stack,
@@ -109,6 +111,7 @@ impl Thread {
             stack_pointer: UnsafeCell::new(stack_pointer),
             links: [const { UnsafeCell::new(None) }; 2],
             wait_mask: AtomicU64::new(0),
+            local: AtomicU64::new(0),
             place: Place::new()?,
             watchers: Watchers::new(),
             stack,

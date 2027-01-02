@@ -6,6 +6,8 @@ use core::{
 
 use kelvos_abi::{Error, USER_END, USER_START};
 
+use super::registers;
+
 const CR0_MONITOR: u64 = 1 << 1;
 const CR0_EMULATE: u64 = 1 << 2;
 const CR0_TASK_SWITCHED: u64 = 1 << 3;
@@ -18,6 +20,8 @@ const CR4_SMAP: u64 = 1 << 21;
 pub const USER_CODE: u64 = 0x23;
 pub const USER_DATA: u64 = 0x1b;
 const INTERRUPTS_ON: u64 = 0x202;
+
+const FS_BASE: u32 = 0xc000_0100;
 
 static SMAP: AtomicBool = AtomicBool::new(false);
 
@@ -44,6 +48,13 @@ pub fn init_user_mode() {
         cr0 = cr0 & !(CR0_EMULATE | CR0_TASK_SWITCHED) | CR0_MONITOR;
         asm!("mov cr0, {}", in(reg) cr0);
     }
+}
+
+// Programs reach their thread-local data through FS, which the kernel never uses.
+// Another kind of address would fault here, in kernel mode.
+pub fn set_local(address: u64) {
+    assert!(address <= USER_END, "not a user address");
+    unsafe { registers::write_msr(FS_BASE, address) };
 }
 
 pub fn deny_user_access() {

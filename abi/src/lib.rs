@@ -40,6 +40,8 @@ pub mod call {
     pub const DEVICE_BUFFER: u64 = 47;
     pub const DEVICE_INTERRUPT: u64 = 48;
     pub const INTERRUPT_CONFIRM: u64 = 49;
+    pub const THREAD_SET_LOCAL: u64 = 50;
+    pub const PROCESS_MEMORY: u64 = 51;
 }
 
 pub mod rights {
@@ -147,6 +149,14 @@ pub struct ProcessStatus {
     pub code: u32,
 }
 
+// The budget of a process, in bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemoryUse {
+    pub used: u64,
+    pub limit: u64,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct BootModule {
@@ -190,6 +200,7 @@ pub struct DeviceInfo {
 const _: () = {
     assert!(size_of::<Message>() == 112);
     assert!(size_of::<ProcessStatus>() == 8);
+    assert!(size_of::<MemoryUse>() == 16);
     assert!(size_of::<BootModule>() == 48);
     assert!(size_of::<BootInfo>() == 808);
     assert!(size_of::<DeviceInfo>() == 16);

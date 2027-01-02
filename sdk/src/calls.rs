@@ -1,6 +1,8 @@
 use core::arch::asm;
 
-use kelvos_abi::{DeviceInfo, Error, Handle, Message, NO_DEVICE, ProcessStatus, call, memory};
+use kelvos_abi::{
+    DeviceInfo, Error, Handle, MemoryUse, Message, NO_DEVICE, ProcessStatus, call, memory,
+};
 
 pub fn raw(number: u64, arguments: [u64; 6]) -> Result<u64, Error> {
     let status: i64;
@@ -223,4 +225,17 @@ pub fn device_interrupt(
 
 pub fn interrupt_confirm(interrupt: Handle) -> Result<(), Error> {
     raw(call::INTERRUPT_CONFIRM, [interrupt.0, 0, 0, 0, 0, 0]).map(|_| ())
+}
+
+// Sets the FS base of this thread, for its thread-local data.
+pub fn thread_set_local(address: u64) -> Result<(), Error> {
+    raw(call::THREAD_SET_LOCAL, [address, 0, 0, 0, 0, 0]).map(|_| ())
+}
+
+// Needs the WATCH right, except for the own process.
+pub fn process_memory(process: Handle) -> Result<MemoryUse, Error> {
+    let mut usage = MemoryUse { used: 0, limit: 0 };
+    let out = &raw mut usage as u64;
+    raw(call::PROCESS_MEMORY, [process.0, out, 0, 0, 0, 0])?;
+    Ok(unsafe { (&raw const usage).read_volatile() })
 }

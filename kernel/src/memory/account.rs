@@ -1,7 +1,7 @@
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use kelvos_abi::Error;
+use kelvos_abi::{Error, MemoryUse};
 
 pub struct SpawnPermit {
     budget: AtomicU64,
@@ -83,6 +83,15 @@ impl Account {
             let unused = self.limit - used;
             self.returned.fetch_add(unused, Ordering::SeqCst);
             permit.budget.fetch_add(unused, Ordering::Relaxed);
+        }
+    }
+
+    pub fn usage(&self) -> MemoryUse {
+        let returned = self.returned.load(Ordering::SeqCst);
+        let used = self.used.load(Ordering::SeqCst);
+        MemoryUse {
+            used: used.saturating_sub(returned),
+            limit: self.limit,
         }
     }
 

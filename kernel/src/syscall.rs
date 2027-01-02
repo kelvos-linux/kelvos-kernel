@@ -1,4 +1,8 @@
-use kelvos_abi::{DeviceInfo, Error, NO_DEVICE, VERSION, call, memory, rights, state};
+use core::sync::atomic::Ordering;
+
+use kelvos_abi::{
+    DeviceInfo, Error, Handle, NO_DEVICE, USER_END, VERSION, call, memory, rights, state,
+};
 
 use crate::{
     arch,
@@ -104,6 +108,8 @@ fn dispatch(number: u64, arguments: [u64; 6]) -> Result<u64, Error> {
         #[cfg(any(debug_assertions, feature = "debug-write"))]
         call::DEBUG_WRITE => debug_write(a, b),
         call::DEVICE_NEXT => device_next(a, b, c),
+        call::THREAD_SET_LOCAL => thread_set_local(a),
+        call::PROCESS_MEMORY => process_memory(a, b),
         call::DEVICE_OPEN => {
             let process = process::current();
             process.find::<DevicePermit>(a, rights::CREATE)?;
@@ -291,6 +297,31 @@ fn process_status(target: u64, out: u64) -> Result<u64, Error> {
     bytes[..4].copy_from_slice(&status.state.to_le_bytes());
     bytes[4..].copy_from_slice(&status.code.to_le_bytes());
     arch::copy_to_user(out, &bytes)?;
+    Ok(0)
+}
+
+fn process_memory(target: u64, out: u64) -> Result<u64, Error> {
+    // A process may always look at itself.
+    let target = if target == Handle::SELF_PROCESS.0 {
+        process::current()
+    } else {
+        process::current().find_process(target, rights::WATCH)?
+    };
+    let usage = target.account.usage();
+    let mut bytes = [0; 16];
+    bytes[..8].copy_from_slice(&usage.used.to_le_bytes());
+    bytes[8..].copy_from_slice(&usage.limit.to_le_bytes());
+    arch::copy_to_user(out, &bytes)?;
+    Ok(0)
+}
+
+fn thread_set_local(address: u64) -> Result<u64, Error> {
+    if address > USER_END {
+        return Err(Error::InvalidArgument);
+    }
+    // Interrupts are off, so the thread cannot change its CPU in between.
+    scheduler::current().local.store(address, Ordering::Relaxed);
+    arch::set_local(address);
     Ok(0)
 }
 
