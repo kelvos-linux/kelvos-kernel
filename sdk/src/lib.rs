@@ -1,6 +1,7 @@
 #![no_std]
 
 pub mod calls;
+pub mod channel;
 mod console;
 pub mod program;
 
