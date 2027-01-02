@@ -9,11 +9,17 @@ pub const TIMER: u8 = 0x40;
 pub const RESCHEDULE: u8 = 0x41;
 pub const FLUSH: u8 = 0x42;
 pub const SPURIOUS: u8 = 0xff;
+// Vectors for the interrupts of devices. 0x80 stands for a system call.
+pub const FIRST_DEVICE: u8 = 0x81;
+pub const LAST_DEVICE: u8 = 0xef;
+pub const DEVICE_COUNT: usize = (LAST_DEVICE - FIRST_DEVICE) as usize + 1;
 pub const PIC_BASE: u8 = 0x20;
 pub const PIC_SPURIOUS: [u8; 2] = [PIC_BASE + 7, PIC_BASE + 15];
 
 const APIC_BASE: u32 = 0x1b;
 const X2APIC_ENABLED: u64 = 1 << 10;
+
+const MESSAGE_ADDRESS: u32 = 0xfee0_0000;
 
 const TASK_PRIORITY: usize = 0x80;
 const END_OF_INTERRUPT: usize = 0xb0;
@@ -113,6 +119,12 @@ fn command(target: u32, value: u32) {
 pub fn send(cpu: usize, vector: u8) {
     debug_assert!(cpu != cpu_id());
     command(IDS[cpu].load(Ordering::Relaxed), vector.into());
+}
+
+// What a device writes, and where, to interrupt a CPU.
+pub fn device_message(cpu: usize, line: usize) -> (u32, u32) {
+    let address = MESSAGE_ADDRESS | IDS[cpu].load(Ordering::Relaxed) << 12;
+    (address, u32::from(FIRST_DEVICE) + line as u32)
 }
 
 pub fn stop_other_cpus() {

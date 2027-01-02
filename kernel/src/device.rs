@@ -8,12 +8,15 @@ use kelvos_abi::{DeviceInfo, Error};
 
 use crate::{
     arch,
+    interrupt::{Entry, Interrupt},
     memory::{
         PAGE_SIZE,
         account::{Account, Charge},
         direct, frames, heap,
         object::MemoryObject,
+        try_map_device,
     },
+    notification::Notification,
     scheduler,
     sync::{Guard, Lock, Rank},
 };
@@ -41,6 +44,8 @@ const STEP: u64 = 64;
 
 const MSIX: u32 = 0x11;
 const MSIX_ENTRY: u64 = 16;
+const MSIX_ENABLE: u32 = 1 << 31;
+const MSIX_MASK_ALL: u32 = 1 << 30;
 
 const NO_DEVICE: u32 = 0xffff;
 const BRIDGE: u32 = 0x06;
@@ -62,6 +67,8 @@ pub struct Device {
 
 struct State {
     running: bool,
+    // The first entry of the interrupt table, once it is in use.
+    entries: Option<u64>,
     buffers: Vec<Buffer>,
 }
 
@@ -95,6 +102,8 @@ struct Area {
 
 // The part of an area that decides where interrupts go. Only the kernel uses it.
 struct InterruptTable {
+    // Of the capability in the configuration.
+    place: u64,
     area: u64,
     offset: u64,
     count: u64,
@@ -194,6 +203,7 @@ impl Config {
             if header & 0xff == MSIX {
                 let table = self.read(place + 4);
                 return Some(InterruptTable {
+                    place,
                     area: u64::from(table & 7),
                     offset: u64::from(table & !7),
                     count: u64::from(header >> 16 & 0x7ff) + 1,
@@ -282,6 +292,7 @@ impl Device {
                 Rank::Device,
                 State {
                     running: false,
+                    entries: None,
                     buffers: Vec::new(),
                 },
             ),
@@ -295,14 +306,9 @@ impl Device {
         account: &Arc<Account>,
         index: u64,
     ) -> Result<Arc<MemoryObject>, Error> {
-        let area = usize::try_from(index).ok().and_then(|i| self.areas.get(i));
-        let &Area { start, size } = area
-            .filter(|area| area.size != 0)
-            .ok_or(Error::InvalidArgument)?;
-        let end = start.checked_add(size).ok_or(Error::NotSupported)?;
+        let Area { start, size } = self.area(index)?;
         // The rest of a page could belong to another device.
-        let whole_pages = (start | size).is_multiple_of(PAGE_SIZE);
-        if start == 0 || !whole_pages || frames::contains_ram(start, end) {
+        if !(start | size).is_multiple_of(PAGE_SIZE) {
             return Err(Error::NotSupported);
         }
         let hidden = match &self.interrupts {
@@ -310,6 +316,60 @@ impl Device {
             _ => 0..0,
         };
         MemoryObject::registers(account, self, start, size, hidden)
+    }
+
+    fn area(&self, index: u64) -> Result<Area, Error> {
+        let area = usize::try_from(index).ok().and_then(|i| self.areas.get(i));
+        let area = *area
+            .filter(|area| area.size != 0)
+            .ok_or(Error::InvalidArgument)?;
+        let end = area.start.checked_add(area.size);
+        let end = end.ok_or(Error::NotSupported)?;
+        if area.start == 0 || frames::contains_ram(area.start, end) {
+            return Err(Error::NotSupported);
+        }
+        Ok(area)
+    }
+
+    pub fn interrupt(
+        self: &Arc<Self>,
+        account: &Arc<Account>,
+        index: u64,
+        notification: Arc<Notification>,
+        bits: u64,
+    ) -> Result<Arc<Interrupt>, Error> {
+        let table = self.interrupts.as_ref().ok_or(Error::NotSupported)?;
+        if index >= table.count {
+            return Err(Error::InvalidArgument);
+        }
+        let mut state = self.state.lock();
+        let entries = match state.entries {
+            Some(entries) => entries,
+            None => self.prepare_interrupts(table)?,
+        };
+        state.entries = Some(entries);
+        let entry = Entry(entries + index * MSIX_ENTRY);
+        Interrupt::new(account, self, entry, notification, bits)
+    }
+
+    fn prepare_interrupts(&self, table: &InterruptTable) -> Result<u64, Error> {
+        let Area { start, size } = self.area(table.area)?;
+        let bytes = table.count * MSIX_ENTRY;
+        if table.offset + bytes > size {
+            return Err(Error::NotSupported);
+        }
+        let first = start + table.offset;
+        let entries = try_map_device(first)? as u64;
+        for page in (first / PAGE_SIZE + 1)..(first + bytes).div_ceil(PAGE_SIZE) {
+            try_map_device(page * PAGE_SIZE)?;
+        }
+        for index in 0..table.count {
+            Entry(entries + index * MSIX_ENTRY).mask();
+        }
+        let config = Config::lock(self.claim.address);
+        let control = config.read(table.place) & !MSIX_MASK_ALL;
+        config.write(table.place, control | MSIX_ENABLE);
+        Ok(entries)
     }
 
     pub fn start(self: &Arc<Self>, account: &Arc<Account>) -> Result<Arc<Running>, Error> {

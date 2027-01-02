@@ -208,3 +208,19 @@ pub fn device_buffer(device: Handle, size: u64) -> Result<(Handle, u64), Error> 
         (&raw const address).read_volatile()
     }))
 }
+
+// Signals the notification when this interrupt of the device arrives. The next
+// one comes only after `interrupt_confirm`.
+pub fn device_interrupt(
+    device: Handle,
+    index: u64,
+    notification: Handle,
+    bits: u64,
+) -> Result<Handle, Error> {
+    let arguments = [device.0, index, notification.0, bits, 0, 0];
+    raw(call::DEVICE_INTERRUPT, arguments).map(Handle)
+}
+
+pub fn interrupt_confirm(interrupt: Handle) -> Result<(), Error> {
+    raw(call::INTERRUPT_CONFIRM, [interrupt.0, 0, 0, 0, 0, 0]).map(|_| ())
+}

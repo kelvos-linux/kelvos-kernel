@@ -227,6 +227,7 @@ pub fn init() {
         for vector in [apic::TIMER, apic::RESCHEDULE, apic::FLUSH, apic::SPURIOUS]
             .into_iter()
             .chain(apic::PIC_SPURIOUS)
+            .chain(apic::FIRST_DEVICE..=apic::LAST_DEVICE)
         {
             let vector = usize::from(vector);
             idt[vector] = gate(stubs + (vector * STUB_SIZE) as u64, 0);
@@ -258,6 +259,7 @@ pub struct Handlers {
     pub tick: fn(),
     pub leave: fn(),
     pub poked: fn(),
+    pub device: fn(usize),
     pub is_stopping: fn() -> bool,
     pub is_guard_page: fn(u64) -> bool,
     pub syscall: fn(u64, [u64; 6]) -> (i64, u64),
@@ -293,6 +295,15 @@ extern "C" fn handle(frame: &mut Frame) {
             apic::end_of_interrupt();
             if let Some(handlers) = handlers() {
                 (handlers.poked)();
+                if !from_user {
+                    (handlers.leave)();
+                }
+            }
+        }
+        vector @ apic::FIRST_DEVICE..=apic::LAST_DEVICE => {
+            apic::end_of_interrupt();
+            if let Some(handlers) = handlers() {
+                (handlers.device)(usize::from(vector - apic::FIRST_DEVICE));
                 if !from_user {
                     (handlers.leave)();
                 }

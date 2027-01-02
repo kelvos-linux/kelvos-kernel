@@ -10,6 +10,7 @@ mod boot;
 mod deadlines;
 mod device;
 mod handles;
+mod interrupt;
 mod ipc;
 mod lease;
 mod list;
@@ -32,6 +33,7 @@ static HANDLERS: arch::Handlers = arch::Handlers {
     tick: scheduler::tick,
     leave: scheduler::leave,
     poked: scheduler::poked,
+    device: interrupt::arrived,
     is_stopping: panic::is_panicking,
     is_guard_page: memory::stacks::is_guard,
     syscall: syscall::handle,

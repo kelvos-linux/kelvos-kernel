@@ -17,6 +17,7 @@ pub enum Rank {
     Space,
     Device,
     Config,
+    Line,
     Object,
     Ready,
     Heap,

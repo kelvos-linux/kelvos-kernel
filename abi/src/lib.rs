@@ -38,6 +38,8 @@ pub mod call {
     pub const DEVICE_MEMORY: u64 = 45;
     pub const DEVICE_START: u64 = 46;
     pub const DEVICE_BUFFER: u64 = 47;
+    pub const DEVICE_INTERRUPT: u64 = 48;
+    pub const INTERRUPT_CONFIRM: u64 = 49;
 }
 
 pub mod rights {

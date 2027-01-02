@@ -4,6 +4,7 @@ use kelvos_abi::{Error, rights};
 
 use crate::{
     device::{Device, DevicePermit, Running},
+    interrupt::Interrupt,
     ipc::{Endpoint, Receiver, Reply},
     memory::{
         account::{Account, Charge, SpawnPermit},
@@ -32,6 +33,7 @@ pub enum Object {
     DevicePermit(Arc<DevicePermit>),
     Device(Arc<Device>),
     Running(#[allow(dead_code)] Arc<Running>),
+    Interrupt(Arc<Interrupt>),
 }
 
 impl Object {
@@ -47,6 +49,7 @@ impl Object {
             Self::Notification(_) => COPY | rights::SIGNAL | rights::WAIT,
             Self::DevicePermit(_) => COPY | rights::READ | rights::CREATE,
             Self::Device(_) => COPY | rights::READ | rights::START,
+            Self::Interrupt(_) => COPY | rights::WAIT,
         }
     }
 }
@@ -86,6 +89,7 @@ kind!(Endpoint, Endpoint);
 kind!(Notification, Notification);
 kind!(DevicePermit, DevicePermit);
 kind!(Device, Device);
+kind!(Interrupt, Interrupt);
 
 pub struct Target {
     pub object: Object,

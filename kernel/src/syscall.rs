@@ -4,6 +4,7 @@ use crate::{
     arch,
     device::{self, Device, DevicePermit},
     handles::{Kind, Object},
+    interrupt::Interrupt,
     ipc::{self, Endpoint},
     lease::Lease,
     memory::{
@@ -116,6 +117,12 @@ fn dispatch(number: u64, arguments: [u64; 6]) -> Result<u64, Error> {
         call::DEVICE_MEMORY => device_memory(a, b),
         call::DEVICE_START => device_start(a),
         call::DEVICE_BUFFER => device_buffer(a, b, c),
+        call::DEVICE_INTERRUPT => device_interrupt(arguments),
+        call::INTERRUPT_CONFIRM => {
+            let process = process::current();
+            process.find::<Interrupt>(a, rights::WAIT)?.confirm();
+            Ok(0)
+        }
         _ => Err(Error::NotSupported),
     }
 }
@@ -264,6 +271,17 @@ fn device_buffer(device: u64, size: u64, out: u64) -> Result<u64, Error> {
     let (memory, address) = device.buffer(&process.account, size)?;
     arch::copy_to_user(out, &address.to_le_bytes())?;
     process.insert_below(&source.node, Object::Memory(memory))
+}
+
+fn device_interrupt([device, index, notification, bits, ..]: [u64; 6]) -> Result<u64, Error> {
+    some_bits(bits)?;
+    let process = process::current();
+    let source = process.source(device)?;
+    let device = Device::of(&source.object).ok_or(Error::WrongType)?;
+    source.need(rights::START)?;
+    let notification = process.find::<Notification>(notification, rights::SIGNAL)?;
+    let interrupt = device.interrupt(&process.account, index, notification, bits)?;
+    process.insert_below(&source.node, Object::Interrupt(interrupt))
 }
 
 fn process_status(target: u64, out: u64) -> Result<u64, Error> {
