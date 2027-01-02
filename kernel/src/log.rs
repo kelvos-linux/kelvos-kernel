@@ -21,6 +21,40 @@ impl Write for Console {
     }
 }
 
+// Lets only some messages through, because printing blocks a CPU for long.
+pub struct Limiter {
+    start: u64,
+    shown: u32,
+    hidden: u64,
+}
+
+impl Limiter {
+    const PERIOD: u64 = 1_000_000_000;
+    pub const MOST: u32 = 10;
+
+    pub const fn new() -> Self {
+        Self {
+            start: 0,
+            shown: 0,
+            hidden: 0,
+        }
+    }
+
+    // If the message may be shown, returns how many were hidden before it.
+    pub fn allow(&mut self, now: u64) -> Option<u64> {
+        if now.saturating_sub(self.start) >= Self::PERIOD {
+            self.start = now;
+            self.shown = 0;
+        }
+        if self.shown == Self::MOST {
+            self.hidden += 1;
+            return None;
+        }
+        self.shown += 1;
+        Some(core::mem::take(&mut self.hidden))
+    }
+}
+
 pub fn write(args: fmt::Arguments) {
     // A stopped CPU may still hold the lock.
     let _ = if is_panicking() {

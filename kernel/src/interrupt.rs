@@ -91,9 +91,9 @@ impl Interrupt {
         });
         let line = line.ok_or(Error::Limit)?;
 
-        let count = scheduler::online().count();
-        let turn = NEXT_CPU.fetch_add(1, Ordering::Relaxed) % count;
-        entry.set_target(scheduler::online().nth(turn).unwrap_or(0), line);
+        let cpus = || scheduler::online().filter(|&cpu| arch::apic::can_serve_devices(cpu));
+        let turn = NEXT_CPU.fetch_add(1, Ordering::Relaxed) % cpus().count().max(1);
+        entry.set_target(cpus().nth(turn).unwrap_or(0), line);
         entry.unmask();
         // If this fails, dropping the value frees the line again.
         Arc::try_new(Self {

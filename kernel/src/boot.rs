@@ -41,9 +41,10 @@ static KERNEL_ADDRESS: ExecutableAddressRequest = ExecutableAddressRequest::new(
 #[unsafe(link_section = ".limine_requests")]
 static ACPI: RsdpRequest = RsdpRequest::new();
 
+// With flag 1, the loader turns on x2APIC on all CPUs if they have it.
 #[used]
 #[unsafe(link_section = ".limine_requests")]
-static CPUS: MpRequest = MpRequest::new(0);
+static CPUS: MpRequest = MpRequest::new(1);
 
 #[used]
 #[unsafe(link_section = ".limine_requests")]

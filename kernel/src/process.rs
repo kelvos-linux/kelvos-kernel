@@ -16,10 +16,11 @@ use kelvos_abi::{
 use kelvos_elf::Program;
 
 use crate::{
-    boot, deadlines,
+    arch, boot, deadlines,
     device::DevicePermit,
     handles::{Entry, HandleTable, Kind, Object, Source},
     ipc::Endpoint,
+    log::Limiter,
     memory::{
         account::{Account, Charge, SpawnPermit},
         frames, heap,
@@ -71,6 +72,7 @@ struct Life {
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 static ALIVE: AtomicUsize = AtomicUsize::new(0);
 static ALL_ENDED: Event = Event::new();
+static FAULTS: Lock<Limiter> = Lock::new(Rank::Object, Limiter::new());
 static LEFT_BEHIND: Lock<Option<Box<HandleTable>>> = Lock::new(Rank::Ready, None);
 
 const RUNNING: ProcessStatus = ProcessStatus {
@@ -430,7 +432,13 @@ pub fn current() -> Arc<Process> {
 
 pub fn user_fault(vector: u32, text: fmt::Arguments) {
     let process = current();
-    crate::println!("process {} stopped: {text}", process.id);
+    let allowed = FAULTS.lock().allow(arch::now());
+    if let Some(hidden) = allowed {
+        if hidden > 0 {
+            crate::println!("{hidden} more crashes were not shown");
+        }
+        crate::println!("process {} stopped: {text}", process.id);
+    }
     process.end(state::FAULTED, vector);
 }
 

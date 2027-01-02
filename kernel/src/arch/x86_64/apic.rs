@@ -1,4 +1,7 @@
-use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
+use core::{
+    arch::asm,
+    sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering},
+};
 
 use super::{
     cpu::{MAX_CPUS, cpu_id},
@@ -18,6 +21,7 @@ pub const PIC_SPURIOUS: [u8; 2] = [PIC_BASE + 7, PIC_BASE + 15];
 
 const APIC_BASE: u32 = 0x1b;
 const X2APIC_ENABLED: u64 = 1 << 10;
+const X2APIC_REGISTERS: u32 = 0x800;
 
 const MESSAGE_ADDRESS: u32 = 0xfee0_0000;
 
@@ -40,7 +44,9 @@ const PERIODIC: u32 = 1 << 17;
 const MASKED: u32 = 1 << 16;
 const DIVIDE_BY_16: u32 = 0b0011;
 
+// Without x2APIC, the registers are in memory.
 static REGISTERS: AtomicPtr<u8> = AtomicPtr::new(core::ptr::null_mut());
+static X2APIC: AtomicBool = AtomicBool::new(false);
 static IDS: [AtomicU32; MAX_CPUS] = [const { AtomicU32::new(0) }; MAX_CPUS];
 static TICK_COUNT: AtomicU32 = AtomicU32::new(0);
 
@@ -48,18 +54,37 @@ fn register(offset: usize) -> *mut u32 {
     unsafe { REGISTERS.load(Ordering::Relaxed).add(offset).cast() }
 }
 
+pub fn is_x2apic() -> bool {
+    X2APIC.load(Ordering::Relaxed)
+}
+
+fn model_register(offset: usize) -> u32 {
+    X2APIC_REGISTERS + offset as u32 / 16
+}
+
 fn read(offset: usize) -> u32 {
+    if is_x2apic() {
+        return registers::read_msr(model_register(offset)) as u32;
+    }
     unsafe { register(offset).read_volatile() }
 }
 
 fn write(offset: usize, value: u32) {
+    if is_x2apic() {
+        unsafe { registers::write_msr(model_register(offset), value.into()) };
+        return;
+    }
     unsafe { register(offset).write_volatile(value) };
 }
 
-pub fn physical_base() -> u64 {
+// Finds out how to reach the registers, and returns their address if they are in memory.
+pub fn detect() -> Option<u64> {
     let base = registers::read_msr(APIC_BASE);
-    assert!(base & X2APIC_ENABLED == 0, "x2APIC mode is not supported");
-    base & 0x000f_ffff_ffff_f000
+    if base & X2APIC_ENABLED != 0 {
+        X2APIC.store(true, Ordering::Relaxed);
+        return None;
+    }
+    Some(base & 0x000f_ffff_ffff_f000)
 }
 
 pub fn disable_pic() {
@@ -79,6 +104,9 @@ pub fn set_registers(address: *mut u8) {
 }
 
 pub fn enable() {
+    let base = registers::read_msr(APIC_BASE);
+    let same = (base & X2APIC_ENABLED != 0) == is_x2apic();
+    assert!(same, "the CPUs use different APIC modes");
     write(TASK_PRIORITY, 0);
     write(SPURIOUS_VECTOR, SOFTWARE_ENABLE | u32::from(SPURIOUS));
 }
@@ -109,6 +137,15 @@ pub fn set_id(cpu: usize, apic_id: u32) {
 }
 
 fn command(target: u32, value: u32) {
+    if is_x2apic() {
+        let command = u64::from(target) << 32 | u64::from(value | ASSERT);
+        unsafe {
+            // Unlike a write to memory, this could overtake earlier writes.
+            asm!("mfence", "lfence", options(nostack, preserves_flags));
+            registers::write_msr(model_register(COMMAND_LOW), command);
+        }
+        return;
+    }
     while read(COMMAND_LOW) & SENDING != 0 {
         core::hint::spin_loop();
     }
@@ -121,6 +158,11 @@ pub fn send(cpu: usize, vector: u8) {
     command(IDS[cpu].load(Ordering::Relaxed), vector.into());
 }
 
+// A device message has only 8 bits for the CPU.
+pub fn can_serve_devices(cpu: usize) -> bool {
+    IDS[cpu].load(Ordering::Relaxed) < 256
+}
+
 // What a device writes, and where, to interrupt a CPU.
 pub fn device_message(cpu: usize, line: usize) -> (u32, u32) {
     let address = MESSAGE_ADDRESS | IDS[cpu].load(Ordering::Relaxed) << 12;
@@ -128,7 +170,7 @@ pub fn device_message(cpu: usize, line: usize) -> (u32, u32) {
 }
 
 pub fn stop_other_cpus() {
-    if !REGISTERS.load(Ordering::Relaxed).is_null() {
+    if is_x2apic() || !REGISTERS.load(Ordering::Relaxed).is_null() {
         command(0, NMI | ALL_OTHERS);
     }
 }

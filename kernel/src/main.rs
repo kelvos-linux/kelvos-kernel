@@ -62,7 +62,15 @@ extern "C" fn _start() -> ! {
     arch::set_handlers(&HANDLERS);
     arch::init_user_mode();
     arch::apic::disable_pic();
-    arch::apic::set_registers(memory::map_device(arch::apic::physical_base()));
+    if let Some(address) = arch::apic::detect() {
+        arch::apic::set_registers(memory::map_device(address));
+    }
+    let name = if arch::apic::is_x2apic() {
+        "x2APIC"
+    } else {
+        "xAPIC"
+    };
+    println!("interrupts: {name}");
     arch::apic::enable();
     arch::apic::calibrate_timer(scheduler::TICKS_PER_SECOND, arch::now);
     arch::apic::start_timer();
