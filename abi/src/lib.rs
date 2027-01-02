@@ -32,6 +32,9 @@ pub mod call {
     pub const NOTIFICATION_WAIT: u64 = 39;
     pub const CLOCK_NOW: u64 = 40;
     pub const DEBUG_WRITE: u64 = 41;
+    pub const DEVICE_NEXT: u64 = 42;
+    pub const DEVICE_OPEN: u64 = 43;
+    pub const DEVICE_READ: u64 = 44;
 }
 
 pub mod rights {
@@ -160,11 +163,29 @@ pub struct BootInfo {
     pub module_count: u32,
     pub reserved: u32,
     pub modules: [BootModule; BOOT_MODULES],
+    // Later fields are present only if `size` covers them.
+    pub device_permit: Handle,
+}
+
+// The result of DEVICE_NEXT when there are no more devices.
+pub const NO_DEVICE: u64 = u64::MAX;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeviceInfo {
+    // PCI bus, device and function.
+    pub address: u32,
+    // PCI class, subclass and programming interface.
+    pub class: u32,
+    pub vendor: u16,
+    pub device: u16,
+    pub reserved: u32,
 }
 
 const _: () = {
     assert!(size_of::<Message>() == 112);
     assert!(size_of::<ProcessStatus>() == 8);
     assert!(size_of::<BootModule>() == 48);
-    assert!(size_of::<BootInfo>() == 800);
+    assert!(size_of::<BootInfo>() == 808);
+    assert!(size_of::<DeviceInfo>() == 16);
 };

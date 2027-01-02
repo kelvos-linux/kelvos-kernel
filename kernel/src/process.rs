@@ -17,6 +17,7 @@ use kelvos_elf::Program;
 
 use crate::{
     boot, deadlines,
+    device::DevicePermit,
     handles::{Entry, HandleTable, Kind, Object, Source},
     ipc::Endpoint,
     memory::{
@@ -454,6 +455,7 @@ fn load(process: &Process, file: &[u8]) -> Result<u64, Error> {
 
 fn boot_info(process: &Process, budget: u64) -> Result<BootInfo, Error> {
     let permit = SpawnPermit::new(budget)?;
+    let devices = Arc::try_new(DevicePermit).map_err(|_| Error::NoMemory)?;
     let empty = BootModule {
         memory: Handle::INVALID,
         size: 0,
@@ -467,6 +469,7 @@ fn boot_info(process: &Process, budget: u64) -> Result<BootInfo, Error> {
         module_count: 0,
         reserved: 0,
         modules: [empty; BOOT_MODULES],
+        device_permit: Handle(process.insert_all_rights(Object::DevicePermit(devices))?),
     };
     for ((name, file), module) in boot::modules().zip(&mut info.modules) {
         let memory = MemoryObject::new(&process.account, page_up(file.len() as u64))?;

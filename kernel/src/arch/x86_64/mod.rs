@@ -4,6 +4,7 @@ mod cpu;
 mod flush;
 mod gdt;
 mod idt;
+pub mod pci;
 mod port;
 mod registers;
 mod serial;

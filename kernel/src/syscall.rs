@@ -1,7 +1,8 @@
-use kelvos_abi::{Error, VERSION, call, memory, rights, state};
+use kelvos_abi::{DeviceInfo, Error, NO_DEVICE, VERSION, call, memory, rights, state};
 
 use crate::{
     arch,
+    device::{self, Device, DevicePermit},
     handles::{Kind, Object},
     ipc::{self, Endpoint},
     lease::Lease,
@@ -101,6 +102,17 @@ fn dispatch(number: u64, arguments: [u64; 6]) -> Result<u64, Error> {
         call::CLOCK_NOW => Ok(arch::now()),
         #[cfg(debug_assertions)]
         call::DEBUG_WRITE => debug_write(a, b),
+        call::DEVICE_NEXT => device_next(a, b, c),
+        call::DEVICE_OPEN => {
+            let process = process::current();
+            process.find::<DevicePermit>(a, rights::CREATE)?;
+            let device = Device::open(&process.account, b)?;
+            process.insert_all_rights(Object::Device(device))
+        }
+        call::DEVICE_READ => {
+            let device = process::current().find::<Device>(a, rights::READ)?;
+            device.read(b, c)
+        }
         _ => Err(Error::NotSupported),
     }
 }
@@ -209,6 +221,17 @@ fn process_create([permit, limit, max_priority, flags, ..]: [u64; 6]) -> Result<
     let account = Account::from_permit(&permit, limit)?;
     let new = Process::new(account, max_priority)?;
     process.insert_all_rights(Object::Process(new))
+}
+
+fn device_next(permit: u64, start: u64, out: u64) -> Result<u64, Error> {
+    process::current().find::<DevicePermit>(permit, rights::READ)?;
+    let Some(info) = device::next(start) else {
+        return Ok(NO_DEVICE);
+    };
+    let bytes =
+        unsafe { core::slice::from_raw_parts((&raw const info).cast(), size_of::<DeviceInfo>()) };
+    arch::copy_to_user(out, bytes)?;
+    Ok(info.address.into())
 }
 
 fn process_status(target: u64, out: u64) -> Result<u64, Error> {

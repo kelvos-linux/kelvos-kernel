@@ -15,6 +15,7 @@ pub enum Rank {
     Tree,
     Node,
     Space,
+    Config,
     Object,
     Ready,
     Heap,

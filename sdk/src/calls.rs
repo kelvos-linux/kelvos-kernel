@@ -1,6 +1,6 @@
 use core::arch::asm;
 
-use kelvos_abi::{Error, Handle, Message, ProcessStatus, call, memory};
+use kelvos_abi::{DeviceInfo, Error, Handle, Message, NO_DEVICE, ProcessStatus, call, memory};
 
 pub fn raw(number: u64, arguments: [u64; 6]) -> Result<u64, Error> {
     let status: i64;
@@ -163,4 +163,28 @@ pub fn notification_signal(notification: Handle, bits: u64) -> Result<(), Error>
 pub fn notification_wait(notification: Handle, mask: u64, deadline: u64) -> Result<u64, Error> {
     let arguments = [notification.0, mask, deadline, 0, 0, 0];
     raw(call::NOTIFICATION_WAIT, arguments)
+}
+
+// The first device at this address or after it.
+pub fn device_next(permit: Handle, start: u32) -> Result<Option<DeviceInfo>, Error> {
+    let mut info = DeviceInfo {
+        address: 0,
+        class: 0,
+        vendor: 0,
+        device: 0,
+        reserved: 0,
+    };
+    let out = &raw mut info as u64;
+    let found = raw(call::DEVICE_NEXT, [permit.0, start.into(), out, 0, 0, 0])?;
+    let info = unsafe { (&raw const info).read_volatile() };
+    Ok((found != NO_DEVICE).then_some(info))
+}
+
+pub fn device_open(permit: Handle, address: u32) -> Result<Handle, Error> {
+    raw(call::DEVICE_OPEN, [permit.0, address.into(), 0, 0, 0, 0]).map(Handle)
+}
+
+// Reads 1, 2 or 4 bytes of the PCI configuration.
+pub fn device_read(device: Handle, offset: u64, width: u64) -> Result<u64, Error> {
+    raw(call::DEVICE_READ, [device.0, offset, width, 0, 0, 0])
 }

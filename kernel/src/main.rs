@@ -8,6 +8,7 @@ mod acpi;
 mod arch;
 mod boot;
 mod deadlines;
+mod device;
 mod handles;
 mod ipc;
 mod lease;
