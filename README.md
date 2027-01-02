@@ -19,7 +19,7 @@ The second command, run in this folder, installs the compiler version from `rust
 
 | Command | What it does |
 |---|---|
-| `just run` | Boot in QEMU. Quit with `Ctrl+A`, then `X` |
+| `just run` | Boot in QEMU with a network card. Quit with `Ctrl+A`, then `X` |
 | `just run 4` | The same with 4 CPUs |
 | `just check` | Formatting and lints |
 | `just debug`, `just gdb` | Debug, using two terminals |

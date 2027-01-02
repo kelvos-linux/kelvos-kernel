@@ -17,5 +17,11 @@ path = "src/bin/hello.rs"
 test = false
 bench = false
 
+[[bin]]
+name = "network"
+path = "src/bin/network.rs"
+test = false
+bench = false
+
 [dependencies]
 kelvos-sdk = { path = "../sdk" }

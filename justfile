@@ -1,7 +1,8 @@
 target := "x86_64-unknown-none"
 kernel := "target" / target / "debug/kelvos-kernel"
 iso := "build/kelvos.iso"
-qemu := "qemu-system-x86_64 -machine q35 -m 256M -no-reboot -cdrom " + iso
+network := "-netdev user,id=net -device virtio-net-pci,netdev=net,disable-legacy=on,iommu_platform=on,romfile="
+qemu := "qemu-system-x86_64 -machine q35 -m 256M -no-reboot " + network + " -cdrom " + iso
 
 # Show all commands
 default:

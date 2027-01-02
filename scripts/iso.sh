@@ -12,7 +12,7 @@ trap 'rm -rf "$root" "$root.log"' EXIT
 mkdir -p "$root/boot/limine" "$root/EFI/BOOT"
 cp "$kernel" "$root/boot/kelvos-kernel"
 programs=$(dirname "$kernel")
-names=(init hello)
+names=(init hello network)
 for name in "${names[@]}"; do cp "$programs/$name" "$root/boot/"; done
 cp vendor/limine/{limine-bios.sys,limine-bios-cd.bin,limine-uefi-cd.bin} "$root/boot/limine/"
 cp vendor/limine/BOOTX64.EFI "$root/EFI/BOOT/"
