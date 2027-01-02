@@ -1,4 +1,4 @@
-use kelvos_abi::{Error, VERSION, call, rights, state};
+use kelvos_abi::{Error, VERSION, call, memory, rights, state};
 
 use crate::{
     arch,
@@ -167,9 +167,10 @@ fn object_watch(object: u64, notification: u64, bits: u64) -> Result<u64, Error>
 }
 
 fn memory_create(size: u64, flags: u64) -> Result<u64, Error> {
-    no_flags(flags)?;
+    no_flags(flags & !memory::SHAREABLE)?;
+    let shareable = flags & memory::SHAREABLE != 0;
     let process = process::current();
-    let memory = MemoryObject::new(&process.account, size)?;
+    let memory = MemoryObject::create(&process.account, size, shareable)?;
     process.insert_all_rights(Object::Memory(memory))
 }
 

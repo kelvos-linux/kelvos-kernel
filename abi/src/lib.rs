@@ -51,6 +51,12 @@ pub mod rights {
     pub const CREATE: u64 = 1 << 19;
 }
 
+// Flags for MEMORY_CREATE.
+pub mod memory {
+    // Handles can be moved to other processes, but pages can never be executed.
+    pub const SHAREABLE: u64 = 1 << 0;
+}
+
 pub mod state {
     pub const RUNNING: u32 = 0;
     pub const EXITED: u32 = 1;

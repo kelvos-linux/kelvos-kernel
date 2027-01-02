@@ -1,6 +1,6 @@
 use core::arch::asm;
 
-use kelvos_abi::{Error, Handle, Message, ProcessStatus, call};
+use kelvos_abi::{Error, Handle, Message, ProcessStatus, call, memory};
 
 pub fn raw(number: u64, arguments: [u64; 6]) -> Result<u64, Error> {
     let status: i64;
@@ -72,6 +72,10 @@ pub fn handle_install(process: Handle, handle: Handle, rights: u64) -> Result<Ha
 
 pub fn memory_create(size: u64) -> Result<Handle, Error> {
     raw(call::MEMORY_CREATE, [size, 0, 0, 0, 0, 0]).map(Handle)
+}
+
+pub fn memory_create_shareable(size: u64) -> Result<Handle, Error> {
+    raw(call::MEMORY_CREATE, [size, memory::SHAREABLE, 0, 0, 0, 0]).map(Handle)
 }
 
 pub fn memory_map(

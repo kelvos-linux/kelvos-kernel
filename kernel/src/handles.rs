@@ -35,6 +35,7 @@ impl Object {
         match self {
             Self::Process(_) => COPY | rights::MANAGE | rights::TERMINATE | rights::WATCH,
             Self::Thread(_) => COPY | rights::WATCH | rights::START,
+            Self::Memory(memory) if memory.shareable => COPY | rights::READ | rights::WRITE,
             Self::Memory(_) => rights::DUPLICATE | rights::READ | rights::WRITE | rights::EXECUTE,
             Self::SpawnPermit(_) => COPY | rights::CREATE,
             Self::Endpoint(_) => COPY | rights::SEND | rights::RECEIVE,
@@ -47,6 +48,14 @@ impl Object {
 impl Object {
     pub fn can_be_revoked(&self) -> bool {
         !matches!(self, Self::Memory(_) | Self::Reply(_))
+    }
+
+    fn is_in_tree(&self) -> bool {
+        match self {
+            Self::Memory(memory) => memory.shareable,
+            Self::Reply(_) => false,
+            _ => true,
+        }
     }
 }
 
@@ -163,7 +172,7 @@ impl Source {
         self.need(rights)?;
         let mut copy = Entry::new(account, self.object.clone(), rights)?;
         copy.badge = self.badge;
-        if self.object.can_be_revoked() {
+        if self.object.is_in_tree() {
             tree::link(&self.node, &copy.node)?;
         }
         Ok(copy)

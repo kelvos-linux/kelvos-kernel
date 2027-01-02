@@ -12,12 +12,17 @@ use crate::scheduler;
 const STEP: usize = 64;
 
 pub struct MemoryObject {
+    pub shareable: bool,
     frames: Vec<u64>,
     _charge: Charge,
 }
 
 impl MemoryObject {
     pub fn new(account: &Arc<Account>, size: u64) -> Result<Arc<Self>, Error> {
+        Self::create(account, size, false)
+    }
+
+    pub fn create(account: &Arc<Account>, size: u64, shareable: bool) -> Result<Arc<Self>, Error> {
         if size == 0 || !size.is_multiple_of(PAGE_SIZE) {
             return Err(Error::InvalidArgument);
         }
@@ -26,6 +31,7 @@ impl MemoryObject {
         let bytes = size.checked_add(list).ok_or(Error::Limit)?;
         let mut object = Self {
             _charge: account.charge(bytes)?,
+            shareable,
             frames: Vec::new(),
         };
         object
