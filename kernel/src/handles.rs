@@ -47,10 +47,6 @@ impl Object {
 
 impl Object {
     pub fn can_be_revoked(&self) -> bool {
-        !matches!(self, Self::Memory(_) | Self::Reply(_))
-    }
-
-    fn is_in_tree(&self) -> bool {
         match self {
             Self::Memory(memory) => memory.shareable,
             Self::Reply(_) => false,
@@ -172,7 +168,7 @@ impl Source {
         self.need(rights)?;
         let mut copy = Entry::new(account, self.object.clone(), rights)?;
         copy.badge = self.badge;
-        if self.object.is_in_tree() {
+        if self.object.can_be_revoked() {
             tree::link(&self.node, &copy.node)?;
         }
         Ok(copy)

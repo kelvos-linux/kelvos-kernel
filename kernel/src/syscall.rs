@@ -2,8 +2,9 @@ use kelvos_abi::{Error, VERSION, call, memory, rights, state};
 
 use crate::{
     arch,
-    handles::Object,
+    handles::{Kind, Object},
     ipc::{self, Endpoint},
+    lease::Lease,
     memory::{
         account::{Account, SpawnPermit},
         object::MemoryObject,
@@ -180,8 +181,16 @@ fn memory_map([target, memory, offset, address, size, access]: [u64; 6]) -> Resu
     if access & !(rights::READ | rights::WRITE | rights::EXECUTE) != 0 {
         return Err(Error::InvalidArgument);
     }
-    let memory = process.find::<MemoryObject>(memory, access)?;
-    target.space.map(&memory, offset, address, size, access)?;
+    let source = process.source(memory)?;
+    let memory = MemoryObject::of(&source.object).ok_or(Error::WrongType)?;
+    source.need(access)?;
+    let space = &target.space;
+    let lease = if memory.shareable {
+        Some(Lease::new(space, &source.node)?)
+    } else {
+        None
+    };
+    space.map_leased(memory, lease, offset, address, size, access)?;
     Ok(0)
 }
 

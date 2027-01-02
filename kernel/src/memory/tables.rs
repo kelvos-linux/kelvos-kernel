@@ -110,6 +110,21 @@ pub fn map_user(root: u64, mut address: u64, mut frames: &[u64], flags: u64) {
     }
 }
 
+// Points every page of a mapped range to one frame.
+pub fn redirect_user(root: u64, start: u64, end: u64, frame: u64) {
+    let mut address = start;
+    while address < end {
+        let table = table_for(root, address, 1, &mut || Err(Error::NoMemory))
+            .expect("the range is not mapped");
+        let next = end.min((address / HUGE_SIZE + 1) * HUGE_SIZE);
+        for page in (address..next).step_by(PAGE_SIZE as usize) {
+            let entry = slot(table, page, 1);
+            unsafe { *entry = *entry & !ADDRESS | frame };
+        }
+        address = next;
+    }
+}
+
 pub fn most_tables(start: u64, end: u64) -> usize {
     (1..4)
         .map(|level| {

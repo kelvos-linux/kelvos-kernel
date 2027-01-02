@@ -1,10 +1,15 @@
 use alloc::sync::Arc;
-use core::{cell::UnsafeCell, ptr};
+use core::{
+    cell::UnsafeCell,
+    ptr,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use kelvos_abi::Error;
 
 use crate::{
     handles::Target,
+    lease::{Lease, Leases},
     memory::{
         account::{Account, Charge},
         heap,
@@ -20,10 +25,17 @@ static TREE: Lock<()> = Lock::new(Rank::Tree, ());
 
 // One node for each handle. It stays in the tree while it has children.
 pub struct Node {
-    // Empty once the handle is closed or revoked.
-    target: Lock<Option<Target>>,
+    state: Lock<State>,
+    revoked: AtomicBool,
     links: UnsafeCell<Links>,
     _charge: Charge,
+}
+
+struct State {
+    // Empty once the handle is closed or revoked.
+    target: Option<Target>,
+    // Mappings made with the handle. They can outlive it.
+    leases: Leases,
 }
 
 // Protected by TREE. The pointers are valid because a node unlinks itself when dropped.
@@ -33,7 +45,6 @@ struct Links {
     previous: *const Node,
     next: *const Node,
     linked: bool,
-    revoked: bool,
     depth: u8,
     revoking: u32,
 }
@@ -49,12 +60,16 @@ impl Node {
             previous: ptr::null(),
             next: ptr::null(),
             linked: false,
-            revoked: false,
             depth: 1,
             revoking: 0,
         };
+        let state = State {
+            target: None,
+            leases: Leases::new(),
+        };
         Arc::try_new(Self {
-            target: Lock::new(Rank::Node, None),
+            state: Lock::new(Rank::Node, state),
+            revoked: AtomicBool::new(false),
             links: UnsafeCell::new(links),
             _charge: account.charge(heap::arc_cost::<Self>())?,
         })
@@ -62,23 +77,59 @@ impl Node {
     }
 
     pub fn set(&self, target: Target) {
-        *self.target.lock() = Some(target);
+        self.state.lock().target = Some(target);
     }
 
     pub fn take(&self) -> Option<Target> {
-        self.target.lock().take()
+        self.state.lock().target.take()
     }
 
     pub fn with<T>(&self, work: impl FnOnce(&Target) -> T) -> Result<T, Error> {
-        self.target
+        self.state
             .lock()
+            .target
             .as_ref()
             .map(work)
             .ok_or(Error::BadHandle)
     }
 
     pub fn is_empty(&self) -> bool {
-        self.target.lock().is_none()
+        self.state.lock().target.is_none()
+    }
+
+    pub fn is_revoked(&self) -> bool {
+        self.revoked.load(Ordering::SeqCst)
+    }
+
+    pub fn add_lease(&self, lease: &Arc<Lease>) -> Result<(), Error> {
+        let mut state = self.state.lock();
+        if state.target.is_none() {
+            return Err(Error::BadHandle);
+        }
+        state.leases.add(lease);
+        Ok(())
+    }
+
+    pub fn remove_lease(&self, lease: &Lease) {
+        self.state.lock().leases.remove(lease);
+    }
+
+    // The node itself, if memory was mapped with it.
+    fn leased(&self) -> Option<Arc<Node>> {
+        self.state.lock().leases.node()
+    }
+
+    // Two revokes may do this together. Each returns only when all access has ended.
+    fn take_back_memory(&self) {
+        loop {
+            let next = self.state.lock().leases.next_space();
+            let Some(space) = next else { return };
+            if let Some(space) = space.upgrade() {
+                space.take_back(self);
+            }
+            self.state.lock().leases.mark_taken_back(&space);
+            scheduler::let_others_run();
+        }
     }
 
     #[allow(clippy::mut_from_ref)]
@@ -117,7 +168,7 @@ pub fn link(parent: &Arc<Node>, child: &Arc<Node>) -> Result<(), Error> {
     let _tree = TREE.lock();
     unsafe {
         let above = parent.links();
-        if above.revoked {
+        if parent.is_revoked() {
             return Err(Error::BadHandle);
         }
         let mut next = Some(parent);
@@ -150,6 +201,7 @@ pub fn revoke(top: &Arc<Node>) {
     loop {
         // Objects are dropped after the lock is released.
         let mut removed = [const { None }; BATCH];
+        let mut leased = None;
         let tree = TREE.lock();
         for place in &mut removed {
             unsafe {
@@ -161,12 +213,23 @@ pub fn revoke(top: &Arc<Node>) {
                     top.links().revoking -= 1;
                     return;
                 }
-                leaf.links().revoked = true;
+                leaf.revoked.store(true, Ordering::SeqCst);
                 *place = leaf.take();
+                leased = leaf.leased();
+                if leased.is_some() {
+                    break;
+                }
                 leaf.unlink();
             }
         }
         drop(tree);
+        if let Some(node) = leased {
+            node.take_back_memory();
+            // Until here, another revoke of this branch finds the node and helps.
+            let tree = TREE.lock();
+            unsafe { node.unlink() };
+            drop(tree);
+        }
         drop(removed);
         scheduler::let_others_run();
     }

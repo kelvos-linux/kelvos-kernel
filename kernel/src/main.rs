@@ -10,6 +10,7 @@ mod boot;
 mod deadlines;
 mod handles;
 mod ipc;
+mod lease;
 mod list;
 mod log;
 mod memory;

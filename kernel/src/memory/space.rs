@@ -12,11 +12,17 @@ use super::{
 };
 use crate::{
     arch,
+    lease::Lease,
+    scheduler,
     sync::{Guard, Lock, Rank},
+    tree::Node,
 };
 
+// Memory that is taken back with the lock held once.
+const STEP: u64 = 4096 * PAGE_SIZE;
+
 pub struct AddressSpace {
-    account: Arc<Account>,
+    pub account: Arc<Account>,
     root: u64,
     cpus: AtomicU64,
     layout: Lock<Layout>,
@@ -36,7 +42,9 @@ struct Region {
     start: u64,
     end: u64,
     offset: u64,
-    memory: Arc<MemoryObject>,
+    // None once it was taken back. The pages then show the scratch page.
+    memory: Option<Arc<MemoryObject>>,
+    lease: Option<Arc<Lease>>,
     leaving: bool,
 }
 
@@ -93,6 +101,7 @@ fn split(regions: &mut Vec<Region>, address: u64) {
             end: region.end,
             offset: region.offset + (address - region.start),
             memory: region.memory.clone(),
+            lease: region.lease.clone(),
             leaving: region.leaving,
         };
         region.end = address;
@@ -154,6 +163,18 @@ impl AddressSpace {
         size: u64,
         protection: u64,
     ) -> Result<(), Error> {
+        self.map_leased(memory, None, offset, address, size, protection)
+    }
+
+    pub fn map_leased(
+        &self,
+        memory: &Arc<MemoryObject>,
+        lease: Option<Arc<Lease>>,
+        offset: u64,
+        address: u64,
+        size: u64,
+        protection: u64,
+    ) -> Result<(), Error> {
         let end = check_range(address, size)?;
         let flags = page_flags(protection)?;
         let last = offset.checked_add(size).ok_or(Error::InvalidArgument)?;
@@ -164,6 +185,10 @@ impl AddressSpace {
         let mut layout = self.lock_for_map();
         if layout.closed {
             return Err(Error::BadState);
+        }
+        // A later revoke waits for the lock, and finds the new region.
+        if lease.as_ref().is_some_and(|lease| lease.node.is_revoked()) {
+            return Err(Error::BadHandle);
         }
         let taken = |r: &Region| address < r.end && r.start < end;
         if layout.regions.iter().any(taken) {
@@ -184,7 +209,8 @@ impl AddressSpace {
             start: address,
             end,
             offset,
-            memory: memory.clone(),
+            memory: Some(memory.clone()),
+            lease,
             leaving: false,
         });
         Ok(())
@@ -232,6 +258,43 @@ impl AddressSpace {
         }
         drop(layout);
         Ok(())
+    }
+
+    // Afterwards no CPU reaches memory that was mapped with this node.
+    pub fn take_back(&self, node: &Node) {
+        loop {
+            let mut memory = None;
+            let mut size = 0;
+            let mut layout = self.layout.lock();
+            let closed = layout.closed;
+            for region in &mut layout.regions {
+                let Some(lease) = &region.lease else { continue };
+                if !core::ptr::eq(&*lease.node, node) {
+                    continue;
+                }
+                if size >= STEP {
+                    break;
+                }
+                let Some(old) = region.memory.take() else {
+                    continue;
+                };
+                // An unmap has already cleared the pages of a leaving region.
+                if !closed && !region.leaving {
+                    tables::redirect_user(self.root, region.start, region.end, lease.scratch);
+                }
+                size += region.end - region.start;
+                memory = Some(old);
+            }
+            drop(layout);
+
+            crate::sync::assert_unlocked();
+            arch::flush_cpus(&self.cpus);
+            drop(memory);
+            if size < STEP {
+                return;
+            }
+            scheduler::let_others_run();
+        }
     }
 
     fn new_table(&self) -> Result<u64, Error> {
