@@ -35,6 +35,7 @@ pub mod call {
     pub const DEVICE_NEXT: u64 = 42;
     pub const DEVICE_OPEN: u64 = 43;
     pub const DEVICE_READ: u64 = 44;
+    pub const DEVICE_MEMORY: u64 = 45;
 }
 
 pub mod rights {

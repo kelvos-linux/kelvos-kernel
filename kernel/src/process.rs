@@ -45,7 +45,8 @@ pub struct Process {
     pub account: Arc<Account>,
     pub max_priority: u8,
     pub space: Arc<AddressSpace>,
-    origin: Arc<Node>,
+    // Above all shareable memory that the process creates.
+    pub origin: Arc<Node>,
     // None once the process has ended.
     handles: Lock<Option<Box<HandleTable>>>,
     dying: AtomicBool,
@@ -250,11 +251,11 @@ impl Process {
         self.insert(object, rights)
     }
 
-    pub fn insert_shareable(&self, memory: Arc<MemoryObject>) -> Result<u64, Error> {
-        let object = Object::Memory(memory);
+    // The new handle goes away when `parent` is revoked.
+    pub fn insert_below(&self, parent: &Arc<Node>, object: Object) -> Result<u64, Error> {
         let rights = object.all_rights();
         let entry = Entry::new(&self.account, object, rights)?;
-        tree::link(&self.origin, &entry.node)?;
+        tree::link(parent, &entry.node)?;
         self.insert_entry(entry)
     }
 

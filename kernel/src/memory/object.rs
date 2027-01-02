@@ -1,4 +1,5 @@
 use alloc::{sync::Arc, vec::Vec};
+use core::ops::Range;
 
 use kelvos_abi::Error;
 
@@ -7,14 +8,25 @@ use super::{
     account::{Account, Charge},
     direct, frames, heap,
 };
-use crate::scheduler;
+use crate::{device::Device, scheduler};
 
 const STEP: usize = 64;
 
 pub struct MemoryObject {
     pub shareable: bool,
     frames: Vec<u64>,
+    backing: Backing,
     _charge: Charge,
+}
+
+enum Backing {
+    // The frames belong to the object.
+    Ram,
+    Registers {
+        // Shown instead of pages that a driver must not reach.
+        hidden: Option<u64>,
+        _device: Arc<Device>,
+    },
 }
 
 impl MemoryObject {
@@ -33,6 +45,7 @@ impl MemoryObject {
             _charge: account.charge(bytes)?,
             shareable,
             frames: Vec::new(),
+            backing: Backing::Ram,
         };
         object
             .frames
@@ -49,6 +62,46 @@ impl MemoryObject {
             object.frames.push(frame);
         }
         Arc::try_new(object).map_err(|_| Error::NoMemory)
+    }
+
+    // `hidden` counts pages from the start.
+    pub fn registers(
+        account: &Arc<Account>,
+        device: &Arc<Device>,
+        start: u64,
+        size: u64,
+        hidden: Range<u64>,
+    ) -> Result<Arc<Self>, Error> {
+        let count = size / PAGE_SIZE;
+        let list = heap::cost(count as usize * size_of::<u64>()) + heap::arc_cost::<Self>();
+        let charge = account.charge(list + PAGE_SIZE)?;
+        let mut frames = Vec::new();
+        frames
+            .try_reserve_exact(count as usize)
+            .map_err(|_| Error::NoMemory)?;
+        let page = if hidden.is_empty() {
+            None
+        } else {
+            Some(frames::allocate_zeroed().ok_or(Error::NoMemory)?)
+        };
+        frames.extend((0..count).map(|index| match page {
+            Some(page) if hidden.contains(&index) => page,
+            _ => start + index * PAGE_SIZE,
+        }));
+        Arc::try_new(Self {
+            shareable: true,
+            frames,
+            backing: Backing::Registers {
+                hidden: page,
+                _device: device.clone(),
+            },
+            _charge: charge,
+        })
+        .map_err(|_| Error::NoMemory)
+    }
+
+    pub fn is_registers(&self) -> bool {
+        matches!(self.backing, Backing::Registers { .. })
     }
 
     pub fn size(&self) -> u64 {
@@ -74,6 +127,12 @@ impl MemoryObject {
 
 impl Drop for MemoryObject {
     fn drop(&mut self) {
+        if let Backing::Registers { hidden, .. } = &self.backing {
+            if let Some(page) = *hidden {
+                frames::free(page, 0);
+            }
+            return;
+        }
         for step in self.frames.chunks(STEP) {
             for &frame in step {
                 frames::free(frame, 0);

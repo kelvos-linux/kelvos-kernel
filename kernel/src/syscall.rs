@@ -113,6 +113,7 @@ fn dispatch(number: u64, arguments: [u64; 6]) -> Result<u64, Error> {
             let device = process::current().find::<Device>(a, rights::READ)?;
             device.read(b, c)
         }
+        call::DEVICE_MEMORY => device_memory(a, b),
         _ => Err(Error::NotSupported),
     }
 }
@@ -185,7 +186,7 @@ fn memory_create(size: u64, flags: u64) -> Result<u64, Error> {
     let process = process::current();
     let memory = MemoryObject::create(&process.account, size, shareable)?;
     if shareable {
-        process.insert_shareable(memory)
+        process.insert_below(&process.origin, Object::Memory(memory))
     } else {
         process.insert_all_rights(Object::Memory(memory))
     }
@@ -232,6 +233,15 @@ fn device_next(permit: u64, start: u64, out: u64) -> Result<u64, Error> {
         unsafe { core::slice::from_raw_parts((&raw const info).cast(), size_of::<DeviceInfo>()) };
     arch::copy_to_user(out, bytes)?;
     Ok(info.address.into())
+}
+
+fn device_memory(device: u64, area: u64) -> Result<u64, Error> {
+    let process = process::current();
+    let source = process.source(device)?;
+    let device = Device::of(&source.object).ok_or(Error::WrongType)?;
+    source.need(rights::START)?;
+    let memory = device.registers(&process.account, area)?;
+    process.insert_below(&source.node, Object::Memory(memory))
 }
 
 fn process_status(target: u64, out: u64) -> Result<u64, Error> {

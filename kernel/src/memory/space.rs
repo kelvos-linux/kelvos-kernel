@@ -8,7 +8,7 @@ use super::{
     account::{Account, Charge},
     frames, heap,
     object::MemoryObject,
-    tables::{self, NO_EXECUTE, WRITE},
+    tables::{self, NO_EXECUTE, UNCACHED, WRITE},
 };
 use crate::{
     arch,
@@ -176,7 +176,10 @@ impl AddressSpace {
         protection: u64,
     ) -> Result<(), Error> {
         let end = check_range(address, size)?;
-        let flags = page_flags(protection)?;
+        let mut flags = page_flags(protection)?;
+        if memory.is_registers() {
+            flags |= UNCACHED;
+        }
         let last = offset.checked_add(size).ok_or(Error::InvalidArgument)?;
         if !offset.is_multiple_of(PAGE_SIZE) || last > memory.size() {
             return Err(Error::InvalidArgument);

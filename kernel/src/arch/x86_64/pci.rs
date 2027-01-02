@@ -12,3 +12,11 @@ pub fn read(function: u16, offset: u8) -> u32 {
         port::read_u32(DATA)
     }
 }
+
+pub fn write(function: u16, offset: u8, value: u32) {
+    let offset = u32::from(offset & !3);
+    unsafe {
+        port::write_u32(ADDRESS, ENABLE | u32::from(function) << 8 | offset);
+        port::write_u32(DATA, value);
+    }
+}

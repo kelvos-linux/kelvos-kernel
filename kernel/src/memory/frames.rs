@@ -158,6 +158,15 @@ pub fn free(frame: u64, order: usize) {
     FRAMES.lock().free(frame, order);
 }
 
+pub fn contains_ram(start: u64, end: u64) -> bool {
+    let frames = FRAMES.lock();
+    let count = frames.states.len();
+    let (first, last) = (index(start).min(count), index(end).min(count));
+    frames.states[first..last]
+        .iter()
+        .any(|&state| state != UNMANAGED)
+}
+
 pub fn free_count() -> u64 {
     FRAMES.lock().free
 }

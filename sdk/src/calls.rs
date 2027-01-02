@@ -188,3 +188,8 @@ pub fn device_open(permit: Handle, address: u32) -> Result<Handle, Error> {
 pub fn device_read(device: Handle, offset: u64, width: u64) -> Result<u64, Error> {
     raw(call::DEVICE_READ, [device.0, offset, width, 0, 0, 0])
 }
+
+// The registers in one of the 6 memory areas (BARs) of the device.
+pub fn device_memory(device: Handle, area: u64) -> Result<Handle, Error> {
+    raw(call::DEVICE_MEMORY, [device.0, area, 0, 0, 0, 0]).map(Handle)
+}

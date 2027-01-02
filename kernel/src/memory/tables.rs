@@ -15,7 +15,8 @@ pub const WRITE: u64 = 1 << 1;
 pub const USER: u64 = 1 << 2;
 pub const HUGE: u64 = 1 << 7;
 pub const NO_EXECUTE: u64 = 1 << 63;
-pub const DEVICE: u64 = WRITE | NO_EXECUTE | 1 << 4 | 1 << 3;
+pub const UNCACHED: u64 = 1 << 4 | 1 << 3;
+pub const DEVICE: u64 = WRITE | NO_EXECUTE | UNCACHED;
 
 const ADDRESS: u64 = 0x000f_ffff_ffff_f000;
 const HUGE_SIZE: u64 = 2 << 20;

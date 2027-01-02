@@ -1,16 +1,21 @@
 use alloc::sync::Arc;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::{
+    ops::Range,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use kelvos_abi::{DeviceInfo, Error};
 
 use crate::{
     arch,
     memory::{
+        PAGE_SIZE,
         account::{Account, Charge},
-        heap,
+        frames, heap,
+        object::MemoryObject,
     },
     scheduler,
-    sync::{Lock, Rank},
+    sync::{Guard, Lock, Rank},
 };
 
 // An address is the bus, device and function number of PCI.
@@ -19,8 +24,19 @@ const FUNCTIONS: u64 = 8;
 const CONFIG_SIZE: u64 = 256;
 
 const IDENTITY: u64 = 0x00;
+const COMMAND: u64 = 0x04;
 const CLASS: u64 = 0x08;
 const HEADER: u64 = 0x0c;
+const AREAS: u64 = 0x10;
+const CAPABILITIES: u64 = 0x34;
+
+// Bits of COMMAND, with the status in the upper half.
+const USE_MEMORY: u32 = 1 << 1;
+const NO_PIN_INTERRUPTS: u32 = 1 << 10;
+const HAS_CAPABILITIES: u32 = 1 << 20;
+
+const MSIX: u32 = 0x11;
+const MSIX_ENTRY: u64 = 16;
 
 const NO_DEVICE: u32 = 0xffff;
 const BRIDGE: u32 = 0x06;
@@ -34,7 +50,23 @@ pub struct DevicePermit;
 
 pub struct Device {
     claim: Claim,
+    areas: [Area; 6],
+    interrupts: Option<InterruptTable>,
     _charge: Charge,
+}
+
+// Registers in physical memory. An unused area has no size.
+#[derive(Clone, Copy)]
+struct Area {
+    start: u64,
+    size: u64,
+}
+
+// The part of an area that decides where interrupts go. Only the kernel uses it.
+struct InterruptTable {
+    area: u64,
+    offset: u64,
+    count: u64,
 }
 
 // A device is open only once.
@@ -60,9 +92,97 @@ impl Drop for Claim {
     }
 }
 
+// The configuration of one device.
+struct Config {
+    address: u16,
+    _guard: Guard<'static, ()>,
+}
+
+impl Config {
+    fn lock(address: u64) -> Self {
+        Self {
+            address: address as u16,
+            _guard: CONFIG.lock(),
+        }
+    }
+
+    fn read(&self, offset: u64) -> u32 {
+        arch::pci::read(self.address, offset as u8)
+    }
+
+    fn write(&self, offset: u64, value: u32) {
+        arch::pci::write(self.address, offset as u8, value);
+    }
+
+    // The device shows the size of an area when all bits are written.
+    fn measure(&self, offset: u64) -> u32 {
+        let before = self.read(offset);
+        self.write(offset, u32::MAX);
+        let bits = self.read(offset);
+        self.write(offset, before);
+        bits
+    }
+
+    fn areas(&self) -> [Area; 6] {
+        let mut areas = [Area { start: 0, size: 0 }; 6];
+        let mut index = 0;
+        while index < areas.len() {
+            let offset = AREAS + index as u64 * 4;
+            let low = self.read(offset);
+            let is_port = low & 1 != 0;
+            let is_wide = !is_port && low >> 1 & 3 == 2 && index + 1 < areas.len();
+            let low_bits = self.measure(offset) & !0xf;
+            let (high, high_bits) = if is_wide {
+                (self.read(offset + 4), self.measure(offset + 4))
+            } else {
+                (0, u32::MAX)
+            };
+            if !is_port && (is_wide || low_bits != 0) {
+                let bits = u64::from(high_bits) << 32 | u64::from(low_bits);
+                areas[index] = Area {
+                    start: u64::from(high) << 32 | u64::from(low & !0xf),
+                    size: bits.wrapping_neg(),
+                };
+            }
+            index += if is_wide { 2 } else { 1 };
+        }
+        areas
+    }
+
+    fn interrupt_table(&self) -> Option<InterruptTable> {
+        if self.read(COMMAND) & HAS_CAPABILITIES == 0 {
+            return None;
+        }
+        let mut place = u64::from(self.read(CAPABILITIES) & 0xfc);
+        // A broken list could go around in circles.
+        for _ in 0..48 {
+            if !(0x40..=0xf4).contains(&place) {
+                return None;
+            }
+            let header = self.read(place);
+            if header & 0xff == MSIX {
+                let table = self.read(place + 4);
+                return Some(InterruptTable {
+                    area: u64::from(table & 7),
+                    offset: u64::from(table & !7),
+                    count: u64::from(header >> 16 & 0x7ff) + 1,
+                });
+            }
+            place = u64::from(header >> 8 & 0xfc);
+        }
+        None
+    }
+}
+
+impl InterruptTable {
+    fn pages(&self) -> Range<u64> {
+        let end = self.offset + self.count * MSIX_ENTRY;
+        self.offset / PAGE_SIZE..end.div_ceil(PAGE_SIZE)
+    }
+}
+
 fn config(address: u64, offset: u64) -> u32 {
-    let _guard = CONFIG.lock();
-    arch::pci::read(address as u16, offset as u8)
+    Config::lock(address).read(offset)
 }
 
 fn has_functions(address: u64) -> bool {
@@ -112,11 +232,46 @@ impl Device {
             return Err(Error::NotSupported);
         }
         let charge = account.charge(heap::arc_cost::<Self>())?;
+        let claim = Claim::new(address)?;
+
+        // The device must not use its areas while they are measured. It also
+        // cannot reach memory or send pin interrupts after this.
+        let config = Config::lock(address);
+        config.write(COMMAND, NO_PIN_INTERRUPTS);
+        let areas = config.areas();
+        let interrupts = config.interrupt_table();
+        config.write(COMMAND, NO_PIN_INTERRUPTS | USE_MEMORY);
+        drop(config);
+
         Arc::try_new(Self {
-            claim: Claim::new(address)?,
+            claim,
+            areas,
+            interrupts,
             _charge: charge,
         })
         .map_err(|_| Error::NoMemory)
+    }
+
+    pub fn registers(
+        self: &Arc<Self>,
+        account: &Arc<Account>,
+        index: u64,
+    ) -> Result<Arc<MemoryObject>, Error> {
+        let area = usize::try_from(index).ok().and_then(|i| self.areas.get(i));
+        let &Area { start, size } = area
+            .filter(|area| area.size != 0)
+            .ok_or(Error::InvalidArgument)?;
+        let end = start.checked_add(size).ok_or(Error::NotSupported)?;
+        // The rest of a page could belong to another device.
+        let whole_pages = (start | size).is_multiple_of(PAGE_SIZE);
+        if start == 0 || !whole_pages || frames::contains_ram(start, end) {
+            return Err(Error::NotSupported);
+        }
+        let hidden = match &self.interrupts {
+            Some(table) if table.area == index => table.pages(),
+            _ => 0..0,
+        };
+        MemoryObject::registers(account, self, start, size, hidden)
     }
 
     pub fn read(&self, offset: u64, width: u64) -> Result<u64, Error> {
