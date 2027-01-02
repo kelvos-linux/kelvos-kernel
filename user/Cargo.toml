@@ -5,10 +5,6 @@ edition.workspace = true
 publish.workspace = true
 autobins = false
 
-[lib]
-test = false
-doctest = false
-
 [[bin]]
 name = "init"
 path = "src/bin/init.rs"
@@ -16,62 +12,8 @@ test = false
 bench = false
 
 [[bin]]
-name = "checks"
-path = "src/bin/checks.rs"
-test = false
-bench = false
-
-[[bin]]
 name = "hello"
 path = "src/bin/hello.rs"
-test = false
-bench = false
-
-[[bin]]
-name = "objects"
-path = "src/bin/objects.rs"
-test = false
-bench = false
-
-[[bin]]
-name = "cycles"
-path = "src/bin/cycles.rs"
-test = false
-bench = false
-
-[[bin]]
-name = "ipc"
-path = "src/bin/ipc.rs"
-test = false
-bench = false
-
-[[bin]]
-name = "partner"
-path = "src/bin/partner.rs"
-test = false
-bench = false
-
-[[bin]]
-name = "messages"
-path = "src/bin/messages.rs"
-test = false
-bench = false
-
-[[bin]]
-name = "revoke"
-path = "src/bin/revoke.rs"
-test = false
-bench = false
-
-[[bin]]
-name = "random"
-path = "src/bin/random.rs"
-test = false
-bench = false
-
-[[bin]]
-name = "goals"
-path = "src/bin/goals.rs"
 test = false
 bench = false
 

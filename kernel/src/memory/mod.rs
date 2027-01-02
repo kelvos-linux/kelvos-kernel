@@ -5,7 +5,6 @@ pub mod object;
 pub mod space;
 pub mod stacks;
 pub mod tables;
-pub mod tests;
 
 use crate::boot::BootInfo;
 

@@ -301,34 +301,3 @@ impl HandleTable {
         }
     }
 }
-
-pub mod tests {
-    use super::*;
-
-    pub fn table() {
-        let account = Account::new(1 << 30).unwrap();
-        let mut table = HandleTable::new(account.charge(0).unwrap());
-        let object = Object::SpawnPermit(SpawnPermit::new(0).unwrap());
-        let add = |table: &mut HandleTable| {
-            table.reserve(1)?;
-            let entry = Entry::new(&account, object.clone(), rights::CREATE)?;
-            Ok::<_, Error>(table.insert(entry))
-        };
-        let first = add(&mut table).unwrap();
-        assert!(first == 1 << 32);
-        table.remove(first).unwrap();
-        assert!(table.get(first).is_err() && table.remove(first).is_err());
-        let second = add(&mut table).unwrap();
-        assert!(second == 2 << 32 && table.get(first).is_err());
-
-        table.slots[0].generation = u32::MAX;
-        let last = u64::from(u32::MAX) << 32;
-        table.remove(last).unwrap();
-        assert!(table.get(last).is_err());
-        let count = (0..MOST_HANDLES)
-            .take_while(|_| add(&mut table).is_ok())
-            .count();
-        assert!(count == MOST_HANDLES - 1, "a retired slot was used");
-        assert!(add(&mut table).err() == Some(Error::Limit));
-    }
-}

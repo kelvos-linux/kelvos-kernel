@@ -55,10 +55,6 @@ impl Account {
             .map_err(|_| Error::Limit)
     }
 
-    pub fn used(&self) -> u64 {
-        self.used.load(Ordering::Relaxed)
-    }
-
     // For small costs of an operation that must not fail.
     pub fn force(&self, bytes: u64) {
         self.used.fetch_add(bytes, Ordering::Relaxed);

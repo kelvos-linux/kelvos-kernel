@@ -29,6 +29,5 @@ fn panic(info: &PanicInfo) -> ! {
         Err(first) if first != cpu => arch::halt(),
         Err(_) => {}
     }
-    crate::selftest::fail_if_testing();
     arch::halt()
 }

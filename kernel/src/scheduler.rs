@@ -104,14 +104,6 @@ pub fn current() -> Arc<Thread> {
     local().current.clone().expect("no current thread")
 }
 
-pub fn ticks() -> u64 {
-    cpu().ticks.load(Ordering::Relaxed)
-}
-
-pub fn halts() -> u64 {
-    cpu().halts.load(Ordering::Relaxed)
-}
-
 pub fn start() -> ! {
     let idle = Thread::new(Entry::Kernel(Box::new(idle)), 0, None, None, None)
         .expect("no memory for the idle thread");
@@ -309,17 +301,6 @@ pub fn interrupt(thread: &Thread) {
 
 pub fn poke(cpu: usize) {
     arch::apic::send(cpu, arch::apic::RESCHEDULE);
-}
-
-pub fn interrupt_count(cpu: usize) -> u64 {
-    CPUS[cpu].interrupts.load(Ordering::Relaxed)
-}
-
-pub fn pin(cpu: usize) {
-    current().pinned.store(cpu, Ordering::Relaxed);
-    while arch::cpu_id() != cpu {
-        sleep(1);
-    }
 }
 
 pub fn is_dying() -> bool {

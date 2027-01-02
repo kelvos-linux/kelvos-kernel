@@ -1,6 +1,6 @@
 # Contributing to KelvOS
 
-Bug reports, fixes, tests and documentation are welcome.
+Bug reports, fixes and documentation are welcome.
 
 ## Before you start
 
@@ -14,14 +14,14 @@ Follow the [README](README.md), then check that everything works:
 
 ```bash
 just check
-just test
+just run
 ```
 
 ## Rules for changes
 
 - Keep each pull request to one topic.
-- Add a test for every bug fix and new behavior.
-- `just check` and `just test` must pass. For changes to memory, scheduling, messages or handles, also run `LONG=1 just test`.
+- `just check` must pass, and KelvOS must still start with `just run` and `just run 4`.
+- Say in the pull request how you checked the change. The maintainers run the full test suite, which is not public, before they merge it.
 - Keep comments short, and only where the code is not clear by itself.
 - User input must never cause a kernel panic. Return an error instead.
 - System call numbers, rights, error codes and types in `abi/` are stable. Do not change or reuse them; additions need an issue first.

@@ -438,17 +438,6 @@ fn load(process: &Process, file: &[u8]) -> Result<u64, Error> {
     Ok(program.entry)
 }
 
-pub fn start(file: &[u8], arguments: &[u64]) -> Result<Arc<Process>, Error> {
-    let process = Process::new(Account::new(1 << 40)?, HIGHEST)?;
-    let entry = load(&process, file)?;
-    for (index, &argument) in arguments.iter().enumerate() {
-        let stack = STACK_TOP - index as u64 * STACK_SIZE / 4;
-        let thread = process.create_thread(entry, stack, argument, NORMAL)?;
-        process.start_thread(&thread)?;
-    }
-    Ok(process)
-}
-
 fn boot_info(process: &Process, budget: u64) -> Result<BootInfo, Error> {
     let permit = SpawnPermit::new(budget)?;
     let empty = BootModule {

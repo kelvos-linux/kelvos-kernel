@@ -15,11 +15,6 @@ build: _kernel
 run cpus="1": build
     {{qemu}} -smp {{cpus}} -nographic
 
-# Run the boot tests
-test: _kernel
-    cargo test --quiet --package kelvos-elf
-    scripts/test.sh {{kernel}}
-
 # Start QEMU paused for GDB
 debug: build
     {{qemu}} -nographic -s -S

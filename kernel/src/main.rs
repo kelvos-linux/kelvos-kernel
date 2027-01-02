@@ -16,10 +16,7 @@ mod memory;
 mod notification;
 mod panic;
 mod process;
-mod process_tests;
 mod scheduler;
-mod scheduler_tests;
-mod selftest;
 mod sync;
 mod syscall;
 mod thread;
@@ -68,7 +65,7 @@ extern "C" fn _start() -> ! {
 
     arch::apic::set_id(0, boot::boot_apic_id());
 
-    thread::spawn(move || main(info));
+    thread::spawn(main);
     scheduler::start()
 }
 
@@ -98,7 +95,7 @@ fn enter_cpu(id: usize) -> ! {
     scheduler::start()
 }
 
-fn main(info: boot::BootInfo) {
+fn main() {
     start_cpus();
     thread::spawn_with(
         thread::Options {
@@ -107,7 +104,6 @@ fn main(info: boot::BootInfo) {
         },
         || scheduler::reap(process::reap),
     );
-    selftest::run(&info);
 
     let init = process::start_first("init").expect("cannot start init");
     let status = process::wait(&init);

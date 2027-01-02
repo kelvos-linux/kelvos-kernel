@@ -112,19 +112,3 @@ pub fn now() -> u64 {
     let hz = u128::from(TSC_HZ.load(Ordering::Relaxed));
     (u128::from(tsc().saturating_sub(start)) * 1_000_000_000 / hz) as u64
 }
-
-pub fn rtc_seconds() -> u8 {
-    let read = |index: u8| unsafe {
-        port::write_u8(0x70, 0x80u8 | index);
-        port::read_u8(0x71)
-    };
-    loop {
-        while read(0x0a) & 0x80 != 0 {
-            core::hint::spin_loop();
-        }
-        let seconds = read(0);
-        if seconds == read(0) {
-            return seconds;
-        }
-    }
-}

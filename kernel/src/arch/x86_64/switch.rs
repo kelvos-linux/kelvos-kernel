@@ -37,10 +37,3 @@ pub fn wait_for_interrupt() {
 pub fn take_interrupts() {
     unsafe { asm!("sti", "nop", "cli", options(nostack)) };
 }
-
-pub fn with_interrupts<T>(work: impl FnOnce() -> T) -> T {
-    unsafe { asm!("sti", options(nostack)) };
-    let result = work();
-    unsafe { asm!("cli", options(nostack)) };
-    result
-}

@@ -161,7 +161,3 @@ pub fn free(frame: u64, order: usize) {
 pub fn free_count() -> u64 {
     FRAMES.lock().free
 }
-
-pub fn highest() -> u64 {
-    FRAMES.lock().states.len() as u64 * PAGE_SIZE
-}

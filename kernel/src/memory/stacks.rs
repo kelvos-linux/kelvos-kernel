@@ -124,14 +124,6 @@ pub fn trim() {
     }
 }
 
-pub fn unused_frames() -> u64 {
-    POOL.lock().count << ORDER
-}
-
-pub fn addresses_used() -> u64 {
-    NEXT.load(Ordering::Relaxed) - BASE
-}
-
 pub fn is_guard(address: u64) -> bool {
     (BASE..NEXT.load(Ordering::Relaxed)).contains(&address) && (address - BASE) % SLOT < SIZE
 }

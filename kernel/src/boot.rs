@@ -8,8 +8,8 @@ use limine::{
     },
     mp::MpInfo,
     request::{
-        BootloaderInfoRequest, ExecutableAddressRequest, ExecutableCmdlineRequest, HhdmRequest,
-        MemmapRequest, ModulesRequest, MpRequest, RsdpRequest,
+        BootloaderInfoRequest, ExecutableAddressRequest, HhdmRequest, MemmapRequest,
+        ModulesRequest, MpRequest, RsdpRequest,
     },
 };
 
@@ -24,10 +24,6 @@ static BASE_REVISION: BaseRevision = BaseRevision::new();
 #[used]
 #[unsafe(link_section = ".limine_requests")]
 static LOADER: BootloaderInfoRequest = BootloaderInfoRequest::new();
-
-#[used]
-#[unsafe(link_section = ".limine_requests")]
-static COMMAND_LINE: ExecutableCmdlineRequest = ExecutableCmdlineRequest::new();
 
 #[used]
 #[unsafe(link_section = ".limine_requests")]
@@ -74,7 +70,6 @@ pub struct Region {
 pub struct BootInfo {
     pub loader_name: &'static str,
     pub loader_version: &'static str,
-    pub command_line: &'static str,
     pub direct_map: u64,
     pub kernel_physical: u64,
     pub acpi: Option<u64>,
@@ -91,7 +86,6 @@ impl BootInfo {
         Self {
             loader_name: loader.name(),
             loader_version: loader.version(),
-            command_line: COMMAND_LINE.response().map_or("", |r| r.cmdline()),
             direct_map: DIRECT_MAP.response().expect("no direct map").offset,
             kernel_physical: KERNEL_ADDRESS
                 .response()

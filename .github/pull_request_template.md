@@ -5,6 +5,5 @@
 ## Checks
 
 - [ ] `just check` passes
-- [ ] `just test` passes
-- [ ] New behavior has a test
+- [ ] KelvOS starts with `just run` and `just run 4`
 - [ ] Nothing in `abi/` was changed or reused
