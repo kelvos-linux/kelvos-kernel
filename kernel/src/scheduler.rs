@@ -42,6 +42,22 @@ impl Ready {
         }
         thread
     }
+
+    fn take_movable(&mut self) -> Option<Arc<Thread>> {
+        let mut left = self.occupied;
+        while let Some(priority) = left.checked_ilog2() {
+            let queue = &mut self.queues[priority as usize];
+            let thread = queue.remove(Thread::can_move);
+            if queue.is_empty() {
+                self.occupied &= !(1 << priority);
+            }
+            if thread.is_some() {
+                return thread;
+            }
+            left &= !(1 << priority);
+        }
+        None
+    }
 }
 
 struct Cpu {
@@ -144,7 +160,18 @@ pub fn schedule() {
     if ready.running.is_some() {
         cpu.load.fetch_sub(1, Ordering::Relaxed);
     }
-    let next = ready.pop();
+    let mut next = ready.pop();
+    if next.is_none() {
+        ready.running = None;
+        drop(ready);
+        let taken = take_from_others();
+        ready = cpu.ready.lock();
+        if let Some(thread) = taken {
+            ready.push(thread, false);
+            cpu.load.fetch_add(1, Ordering::Relaxed);
+        }
+        next = ready.pop();
+    }
     ready.running = next.as_ref().map(|thread| thread.priority);
     let next = next.unwrap_or_else(|| idle.clone());
     drop(ready);
@@ -276,6 +303,24 @@ fn choose_cpu(thread: &Thread) -> usize {
     if load(best) < load(last) { best } else { last }
 }
 
+fn busy_others() -> impl Iterator<Item = usize> {
+    let this = arch::cpu_id();
+    let has_waiting = |cpu: usize| CPUS[cpu].load.load(Ordering::Relaxed) > 1;
+    online().filter(move |&cpu| cpu != this && has_waiting(cpu))
+}
+
+// For a CPU with nothing to do. It must not hold its own queue.
+fn take_from_others() -> Option<Arc<Thread>> {
+    busy_others().find_map(|other| {
+        let other = &CPUS[other];
+        let mut ready = other.ready.lock();
+        let thread = ready.take_movable()?;
+        other.load.fetch_sub(1, Ordering::Relaxed);
+        thread.cpu.store(arch::cpu_id(), Ordering::Relaxed);
+        Some(thread)
+    })
+}
+
 fn enqueue(thread: &Arc<Thread>, target: usize) {
     let cpu = &CPUS[target];
     thread.cpu.store(target, Ordering::Relaxed);
@@ -360,6 +405,10 @@ pub fn tick() {
 
     let current = current();
     current.ticks.fetch_add(1, Ordering::Relaxed);
+    let idle = local().idle.as_ref();
+    if idle.is_some_and(|idle| Arc::ptr_eq(idle, &current)) && busy_others().next().is_some() {
+        cpu.reschedule.store(true, Ordering::Relaxed);
+    }
     if current.slice.fetch_sub(1, Ordering::Relaxed) == 1 {
         current.slice.store(SLICE_TICKS, Ordering::Relaxed);
         cpu.reschedule.store(true, Ordering::Relaxed);

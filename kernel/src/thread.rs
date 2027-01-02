@@ -125,6 +125,11 @@ impl Thread {
         core::ptr::eq(self, other)
     }
 
+    // For a waiting thread. Its registers must be saved first.
+    pub fn can_move(&self) -> bool {
+        self.pinned.load(Ordering::Relaxed) == ANY_CPU && !self.on_cpu.load(Ordering::Acquire)
+    }
+
     pub fn is_dead(&self) -> bool {
         self.state.load(Ordering::Acquire) == DEAD
     }
