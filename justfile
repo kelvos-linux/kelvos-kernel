@@ -1,5 +1,8 @@
 target := "x86_64-unknown-none"
-kernel := "target" / target / "debug/kelvos-kernel"
+# "release" gives an optimized kernel: just profile=release run
+profile := "debug"
+build_options := if profile == "release" { "--release --features kelvos-kernel/debug-write" } else { "" }
+kernel := "target" / target / profile / "kelvos-kernel"
 iso := "build/kelvos.iso"
 network := "-netdev user,id=net -device virtio-net-pci,netdev=net,disable-legacy=on,iommu_platform=on,romfile="
 qemu := "qemu-system-x86_64 -machine q35 -m 256M -no-reboot " + network + " -cdrom " + iso
@@ -28,6 +31,7 @@ gdb:
 check:
     cargo fmt --all --check
     cargo clippy --package kelvos-kernel --package kelvos-user --target {{target}} -- -D warnings
+    cargo clippy --release --package kelvos-kernel --package kelvos-user --target {{target}} -- -D warnings
 
 # Remove build files
 clean:
@@ -35,4 +39,4 @@ clean:
     rm -rf build
 
 _kernel:
-    cargo build --package kelvos-kernel --package kelvos-user --target {{target}}
+    cargo build {{build_options}} --package kelvos-kernel --package kelvos-user --target {{target}}

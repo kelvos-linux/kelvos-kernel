@@ -80,6 +80,7 @@ struct Frame {
 static mut IDT: [[u64; 2]; 256] = [[0; 2]; 256];
 
 global_asm!(
+    ".global exception_stubs, syscall_entry",
     ".balign 16",
     "exception_stubs:",
     ".set vector, 0",

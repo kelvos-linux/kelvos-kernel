@@ -18,7 +18,7 @@ use crate::{
     tree,
 };
 
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "debug-write"))]
 const LONGEST_TEXT: u64 = 4096;
 
 pub fn handle(number: u64, arguments: [u64; 6]) -> (i64, u64) {
@@ -101,7 +101,7 @@ fn dispatch(number: u64, arguments: [u64; 6]) -> Result<u64, Error> {
             process.find::<Notification>(a, rights::WAIT)?.wait(b, c)
         }
         call::CLOCK_NOW => Ok(arch::now()),
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, feature = "debug-write"))]
         call::DEBUG_WRITE => debug_write(a, b),
         call::DEVICE_NEXT => device_next(a, b, c),
         call::DEVICE_OPEN => {
@@ -306,7 +306,7 @@ fn thread_create([target, entry, stack, argument, level, flags]: [u64; 6]) -> Re
     process.insert_all_rights(Object::Thread(thread))
 }
 
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "debug-write"))]
 fn debug_write(address: u64, length: u64) -> Result<u64, Error> {
     if length > LONGEST_TEXT {
         return Err(Error::InvalidArgument);

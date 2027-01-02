@@ -30,7 +30,7 @@ pub fn write(args: fmt::Arguments) {
     };
 }
 
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "debug-write"))]
 pub fn write_bytes(bytes: &[u8]) {
     let _console = CONSOLE.lock();
     for &byte in bytes {

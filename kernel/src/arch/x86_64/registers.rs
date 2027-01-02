@@ -47,6 +47,7 @@ pub fn flush_all() {
     unsafe { asm!("mov {0}, cr3", "mov cr3, {0}", out(reg) _, options(nostack, preserves_flags)) };
 }
 
+#[cfg(debug_assertions)]
 pub fn interrupts_enabled() -> bool {
     let flags: u64;
     unsafe { asm!("pushfq", "pop {}", out(reg) flags, options(preserves_flags)) };

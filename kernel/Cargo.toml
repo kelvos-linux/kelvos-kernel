@@ -10,6 +10,10 @@ path = "src/main.rs"
 test = false
 bench = false
 
+[features]
+# Programs can print in a release build. Any program may do this, so it is for development.
+debug-write = []
+
 [dependencies]
 limine = "=0.6.5"
 kelvos-abi = { path = "../abi" }

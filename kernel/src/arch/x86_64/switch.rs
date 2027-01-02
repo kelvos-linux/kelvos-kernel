@@ -29,8 +29,9 @@ pub unsafe fn prepare_stack(top: u64, entry: extern "C" fn() -> !) -> u64 {
     stack
 }
 
+// An interrupt can change memory, so there is no `nomem` here.
 pub fn wait_for_interrupt() {
-    unsafe { asm!("sti", "hlt", "cli", options(nomem, nostack)) };
+    unsafe { asm!("sti", "hlt", "cli", options(nostack)) };
 }
 
 // The CPU takes no interrupt before the instruction after STI has run.

@@ -25,3 +25,4 @@ jobs:
           rustup toolchain install
       - run: just check
       - run: just build
+      - run: just profile=release build
