@@ -2,7 +2,9 @@
 
 A capability-based microkernel for x86-64, written in Rust.
 
-KelvOS has processes, threads, messages, shared memory, notifications and revocable handles, and runs on several CPUs. The ABI is stable as version 1. It has been tested only in QEMU, and has no device drivers yet.
+KelvOS has processes, threads, messages, shared memory, notifications and revocable handles, and runs on several CPUs. Device drivers are normal programs. The ABI is stable as version 1. It has been tested only in QEMU.
+
+The only driver so far is an example for a virtio network card: [`user/src/bin/network.rs`](user/src/bin/network.rs).
 
 The design is described in [Kernel Architecture](doc/ARCHITECTURE.md).
 

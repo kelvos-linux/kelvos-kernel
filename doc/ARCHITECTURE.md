@@ -67,6 +67,7 @@ User mode enters the kernel only through a system call, a CPU exception or a har
 | **Memory manager** | Physical memory, address spaces, and the separation between processes and the kernel |
 | **Scheduler** | Running, ready and waiting threads on all CPUs |
 | **Interrupts and time** | Hardware interrupts, system time and timers |
+| **Device manager** | Finding PCI devices, starting and stopping them, and delivering their interrupts |
 | **Capability manager** | Checking, restricting, delegating and revoking access to objects |
 | **Process manager** | Creating and ending processes and threads, and recovering their resources |
 | **Interprocess communication** | Messages and notifications between processes, and the transfer of capabilities |
@@ -86,7 +87,8 @@ Resources that user space can use are kernel objects.
 | **Notification** | A set of asynchronous events |
 | **Spawn permit** | The right to create processes from a memory budget |
 | **Logical ring** (planned) | A group of processes with common policy and limits |
-| **Device** (planned) | Controlled access to a hardware resource |
+| **Device permit** | The right to list and open devices |
+| **Device** | Controlled access to one PCI device: its registers, interrupts and memory |
 
 An object stays valid while any operation is using it.
 
@@ -124,7 +126,11 @@ Shared memory can be taken back at any time. The other process keeps running, bu
 
 ## Drivers
 
-Drivers are planned as isolated user processes. Each driver gets access only to its own hardware. The kernel keeps control of interrupt delivery, device memory and direct memory access, so that a failing driver affects only itself and the services that depend on it.
+Drivers are user processes. A driver gets a handle for its own device, and nothing else. From this handle it gets the registers, interrupts, and memory that the device can reach.
+
+- The kernel decides which CPU an interrupt goes to. The next interrupt comes only after the driver has confirmed the last one.
+- When a driver ends, the kernel stops its device before the memory of the driver is used again. The device can then be given to a new driver.
+- Without an IOMMU, a driver can make its device read or write any memory. Drivers must therefore be trusted until the kernel supports an IOMMU.
 
 ## Startup
 
@@ -153,5 +159,6 @@ Drivers are planned as isolated user processes. Each driver gets access only to 
 | Messages and notifications | Available |
 | Interrupts and time | Used inside the kernel; programs can read the clock and use deadlines |
 | Shared memory between processes | Available |
-| User-space drivers and device objects | Planned |
+| User-space drivers and device objects | Available for PCI devices with MSI-X interrupts |
+| IOMMU | Planned |
 | Logical rings | Planned |
