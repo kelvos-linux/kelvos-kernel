@@ -116,9 +116,11 @@ Membership in a logical ring does not grant access to another process, object or
 |---|---|
 | **Synchronous call** | Request and reply between a client and a service |
 | **Notification** | Events without data |
-| **Shared memory** (planned) | Large data between authorized processes |
+| **Shared memory** | Large data between authorized processes |
 
 The kernel does not interpret messages. Services define their own formats.
+
+Shared memory can be taken back at any time. The other process keeps running, but its mapping then shows a private page without the shared data. Memory is also taken back when the process that created it ends.
 
 ## Drivers
 
@@ -150,6 +152,6 @@ Drivers are planned as isolated user processes. Each driver gets access only to 
 | Capabilities, delegation and revocation | Available |
 | Messages and notifications | Available |
 | Interrupts and time | Used inside the kernel; programs can read the clock and use deadlines |
-| Shared memory between processes | Planned |
+| Shared memory between processes | Available |
 | User-space drivers and device objects | Planned |
 | Logical rings | Planned |

@@ -2,7 +2,7 @@
 
 A capability-based microkernel for x86-64, written in Rust.
 
-Version 1 has processes, threads, messages, notifications and revocable handles, and runs on several CPUs. The ABI is stable as version 1. It has been tested only in QEMU, and has no device drivers yet.
+KelvOS has processes, threads, messages, shared memory, notifications and revocable handles, and runs on several CPUs. The ABI is stable as version 1. It has been tested only in QEMU, and has no device drivers yet.
 
 The design is described in [Kernel Architecture](doc/ARCHITECTURE.md).
 
