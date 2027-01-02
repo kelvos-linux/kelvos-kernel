@@ -1,5 +1,5 @@
 use alloc::sync::Arc;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use kelvos_abi::Error;
 
@@ -18,6 +18,9 @@ pub struct Account {
     limit: u64,
     used: AtomicU64,
     permit: Option<Arc<SpawnPermit>>,
+    ended: AtomicBool,
+    // The part that the permit already has back. It also counts as used.
+    returned: AtomicU64,
 }
 
 impl Account {
@@ -42,6 +45,8 @@ impl Account {
             limit,
             used,
             permit,
+            ended: AtomicBool::new(false),
+            returned: AtomicU64::new(0),
         })
         .map_err(|_| Error::NoMemory)
     }
@@ -52,7 +57,33 @@ impl Account {
                 used.checked_add(bytes).filter(|&used| used <= self.limit)
             })
             .map(|_| ())
-            .map_err(|_| Error::Limit)
+            .map_err(|_| {
+                if self.ended.load(Ordering::SeqCst) {
+                    Error::BadState
+                } else {
+                    Error::Limit
+                }
+            })
+    }
+
+    // The process has ended. Others may still hold some of its objects, but what
+    // is free goes back to the permit, now and whenever more becomes free.
+    pub fn end(&self) {
+        self.ended.store(true, Ordering::SeqCst);
+        self.return_unused();
+    }
+
+    fn return_unused(&self) {
+        let Some(permit) = &self.permit else { return };
+        let claim = |used: u64| (used < self.limit).then_some(self.limit);
+        let claimed = self
+            .used
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, claim);
+        if let Ok(used) = claimed {
+            let unused = self.limit - used;
+            self.returned.fetch_add(unused, Ordering::SeqCst);
+            permit.budget.fetch_add(unused, Ordering::Relaxed);
+        }
     }
 
     // For small costs of an operation that must not fail.
@@ -61,8 +92,11 @@ impl Account {
     }
 
     pub fn give_back(&self, bytes: u64) {
-        let before = self.used.fetch_sub(bytes, Ordering::Relaxed);
+        let before = self.used.fetch_sub(bytes, Ordering::SeqCst);
         debug_assert!(before >= bytes, "more memory returned than taken");
+        if self.ended.load(Ordering::SeqCst) {
+            self.return_unused();
+        }
     }
 
     pub fn charge(self: &Arc<Self>, bytes: u64) -> Result<Charge, Error> {
@@ -76,9 +110,15 @@ impl Account {
 
 impl Drop for Account {
     fn drop(&mut self) {
-        debug_assert!(self.used.load(Ordering::Relaxed) == 0, "a charge was lost");
+        let returned = self.returned.load(Ordering::SeqCst);
+        debug_assert!(
+            self.used.load(Ordering::SeqCst) == returned,
+            "a charge was lost"
+        );
         if let Some(permit) = &self.permit {
-            permit.budget.fetch_add(self.limit, Ordering::Relaxed);
+            permit
+                .budget
+                .fetch_add(self.limit - returned, Ordering::Relaxed);
         }
     }
 }

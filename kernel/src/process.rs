@@ -31,6 +31,7 @@ use crate::{
     scheduler,
     sync::{Event, Lock, Rank},
     thread::{self, HIGHEST, NORMAL, Owner, Thread},
+    tree::{self, Node},
 };
 
 const STACK_SIZE: u64 = 64 * 1024;
@@ -43,6 +44,7 @@ pub struct Process {
     pub account: Arc<Account>,
     pub max_priority: u8,
     pub space: Arc<AddressSpace>,
+    origin: Arc<Node>,
     // None once the process has ended.
     handles: Lock<Option<Box<HandleTable>>>,
     dying: AtomicBool,
@@ -84,6 +86,7 @@ impl Process {
         let process = Self {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             space: AddressSpace::new(&account)?,
+            origin: Node::origin(&account)?,
             account,
             max_priority,
             handles: Lock::new(Rank::Handles, Some(table)),
@@ -180,6 +183,9 @@ impl Process {
         let handles = self.handles.lock().take();
         drop(handles);
         self.space.close();
+        // Nobody keeps memory of a process that has ended.
+        tree::revoke(&self.origin);
+        self.account.end();
         self.dead.store(true, Ordering::Release);
         let mut life = self.life.lock();
         let started = life.started;
@@ -241,6 +247,14 @@ impl Process {
     pub fn insert_all_rights(&self, object: Object) -> Result<u64, Error> {
         let rights = object.all_rights();
         self.insert(object, rights)
+    }
+
+    pub fn insert_shareable(&self, memory: Arc<MemoryObject>) -> Result<u64, Error> {
+        let object = Object::Memory(memory);
+        let rights = object.all_rights();
+        let entry = Entry::new(&self.account, object, rights)?;
+        tree::link(&self.origin, &entry.node)?;
+        self.insert_entry(entry)
     }
 
     pub fn source(&self, handle: u64) -> Result<Source, Error> {

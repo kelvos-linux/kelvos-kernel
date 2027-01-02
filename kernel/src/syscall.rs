@@ -172,7 +172,11 @@ fn memory_create(size: u64, flags: u64) -> Result<u64, Error> {
     let shareable = flags & memory::SHAREABLE != 0;
     let process = process::current();
     let memory = MemoryObject::create(&process.account, size, shareable)?;
-    process.insert_all_rights(Object::Memory(memory))
+    if shareable {
+        process.insert_shareable(memory)
+    } else {
+        process.insert_all_rights(Object::Memory(memory))
+    }
 }
 
 fn memory_map([target, memory, offset, address, size, access]: [u64; 6]) -> Result<u64, Error> {

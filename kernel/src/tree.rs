@@ -76,6 +76,15 @@ impl Node {
         .map_err(|_| Error::NoMemory)
     }
 
+    // Stands above all shareable memory of a process, and has no handle.
+    pub fn origin(account: &Arc<Account>) -> Result<Arc<Self>, Error> {
+        let node = Self::new(account)?;
+        let tree = TREE.lock();
+        unsafe { node.links().depth = 0 };
+        drop(tree);
+        Ok(node)
+    }
+
     pub fn set(&self, target: Target) {
         self.state.lock().target = Some(target);
     }
@@ -199,7 +208,7 @@ pub fn revoke(top: &Arc<Node>) {
     unsafe { top.links().revoking += 1 };
     drop(tree);
     loop {
-        // Objects are dropped after the lock is released.
+        // Objects and parents are dropped after the lock is released.
         let mut removed = [const { None }; BATCH];
         let mut leased = None;
         let tree = TREE.lock();
@@ -214,12 +223,15 @@ pub fn revoke(top: &Arc<Node>) {
                     return;
                 }
                 leaf.revoked.store(true, Ordering::SeqCst);
-                *place = leaf.take();
+                let target = leaf.take();
                 leased = leaf.leased();
                 if leased.is_some() {
+                    *place = Some((target, None));
                     break;
                 }
                 leaf.unlink();
+                // A handle that stays in a table must not keep the nodes above it.
+                *place = Some((target, leaf.links().parent.take()));
             }
         }
         drop(tree);
@@ -227,8 +239,12 @@ pub fn revoke(top: &Arc<Node>) {
             node.take_back_memory();
             // Until here, another revoke of this branch finds the node and helps.
             let tree = TREE.lock();
-            unsafe { node.unlink() };
+            let parent = unsafe {
+                node.unlink();
+                node.links().parent.take()
+            };
             drop(tree);
+            drop(parent);
         }
         drop(removed);
         scheduler::let_others_run();
